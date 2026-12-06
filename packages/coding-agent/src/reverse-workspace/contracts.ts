@@ -1,6 +1,6 @@
+import type { EvidenceAssuranceLevel } from "../evidence/contracts";
 import type { TargetFormat, WorkflowStatus, ReverseWorkflowRecord } from "../reverse-workflow/contracts";
 import type { EvidenceStore } from "../evidence/store";
-
 export const DEFAULT_WORKSPACE_DIR = ".reverse";
 
 export const WORKSPACE_SUBDIRS = ["target", "workflow", "evidence", "findings", "scripts", "dumps", "reports"] as const;
@@ -23,8 +23,11 @@ export const WORKSPACE_FILES = {
 	FINDINGS_MD: "findings/findings.md",
 	REPORT_WORKFLOW: "reports/workflow_report.md",
 	REPORT_FINDINGS: "reports/findings_report.md",
+	BLUEPRINT_DIR: "blueprint",
+	BLUEPRINT_LEDGER: "blueprint/ledger.json",
+	BLUEPRINT_MANIFEST: "blueprint/manifest.json",
+	BLUEPRINT_README: "blueprint/BLUEPRINT.md",
 } as const;
-
 export interface ReverseWorkspaceTargetInfo {
 	path: string; // safe relative path to project root
 	name: string;
@@ -187,4 +190,164 @@ export interface CleanWorkspaceResult {
 		retained_count: number;
 		manifest_path: string;
 	};
+}
+
+export const BLUEPRINT_LAYERS = ["ui_surface", "feature_flow", "interface_contract", "persistence_effect"] as const;
+export type BlueprintLayer = (typeof BLUEPRINT_LAYERS)[number];
+
+export const EVIDENCE_CASE_KINDS = ["happy_path", "error_or_deny", "edge_or_empty", "state_transition"] as const;
+export type EvidenceCaseKind = (typeof EVIDENCE_CASE_KINDS)[number];
+
+export const BLUEPRINT_ARTIFACT_KINDS = [
+	"screenshot",
+	"ui_tree",
+	"har_or_replay",
+	"schema",
+	"call_chain",
+	"test_vectors",
+] as const;
+export type BlueprintArtifactKind = (typeof BLUEPRINT_ARTIFACT_KINDS)[number];
+
+export type ReplicationSpecStatus = "complete" | "partial" | "missing" | "invalidated" | "out_of_scope" | "deferred";
+
+export interface ReplicationArtifactAttachment {
+	path: string;
+	kind?: BlueprintArtifactKind;
+	note?: string;
+}
+
+export interface ReplicationEvidenceBinding {
+	case_kind: EvidenceCaseKind;
+	evidence_ids: string[];
+	artifact_paths?: string[];
+	artifacts?: ReplicationArtifactAttachment[];
+	notes?: string;
+	updated_at?: string;
+}
+
+export interface ReplicationStatusOverride {
+	decision: "in_scope" | "out_of_scope" | "deferred";
+	reason: string;
+	updated_at: string;
+}
+
+export interface ReplicationSpecItem {
+	id: string;
+	feature: string;
+	layer: BlueprintLayer;
+	target: string;
+	title: string;
+	description?: string;
+	required_cases: EvidenceCaseKind[];
+	min_assurance: EvidenceAssuranceLevel;
+	required_artifacts?: BlueprintArtifactKind[];
+	source_node?: string;
+	evidence_bindings: ReplicationEvidenceBinding[];
+	status_override?: ReplicationStatusOverride;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface ReplicationLedgerTarget {
+	name?: string;
+	path?: string;
+	format?: TargetFormat;
+	sha256?: string;
+	version?: string;
+}
+
+export interface ReplicationLedgerDocument {
+	schema_version: "1.0.0";
+	target?: ReplicationLedgerTarget;
+	workflow_id?: string;
+	goal?: string;
+	created_at: string;
+	updated_at: string;
+	items: ReplicationSpecItem[];
+}
+
+export interface ReplicationItemEvaluation {
+	id: string;
+	feature: string;
+	layer: BlueprintLayer;
+	target: string;
+	title: string;
+	status: ReplicationSpecStatus;
+	in_scope: boolean;
+	min_assurance: EvidenceAssuranceLevel;
+	covered_cases: EvidenceCaseKind[];
+	missing_cases: EvidenceCaseKind[];
+	unmet_assurance_cases: EvidenceCaseKind[];
+	missing_artifacts: BlueprintArtifactKind[];
+	missing_artifact_paths: string[];
+	missing_evidence_ids: string[];
+	invalidated_evidence_ids: string[];
+	valid_evidence_ids: string[];
+	gaps: string[];
+}
+
+export interface ReplicationLayerSummary {
+	total: number;
+	in_scope: number;
+	complete: number;
+	partial: number;
+	missing: number;
+	invalidated: number;
+	excluded: number;
+}
+
+export interface ReplicationLedgerEvaluation {
+	evaluated_at: string;
+	total_items: number;
+	in_scope_items: number;
+	complete_items: number;
+	partial_items: number;
+	missing_items: number;
+	invalidated_items: number;
+	excluded_items: number;
+	readiness_percent: number;
+	by_layer: Record<BlueprintLayer, ReplicationLayerSummary>;
+	by_feature: Record<string, ReplicationLayerSummary>;
+	open_gaps: Array<{ item_id: string; feature: string; layer: BlueprintLayer; target: string; gaps: string[] }>;
+	items: ReplicationItemEvaluation[];
+}
+
+export interface BlueprintArtifactRecord {
+	source_path: string;
+	exported_path?: string;
+	kind?: BlueprintArtifactKind;
+	size_bytes?: number;
+	sha256?: string;
+	copied: boolean;
+	reason?: string;
+}
+
+export interface BlueprintManifest {
+	schema_version: "1.0.0";
+	generated_at: string;
+	blueprint_dir: string;
+	target?: ReplicationLedgerTarget;
+	workflow_id?: string;
+	goal?: string;
+	readiness_percent: number;
+	counts: {
+		total_items: number;
+		in_scope_items: number;
+		complete_items: number;
+		partial_items: number;
+		missing_items: number;
+		invalidated_items: number;
+		excluded_items: number;
+		unknowns_count: number;
+	};
+	files: ReverseWorkspaceFileEntry[];
+	artifacts: BlueprintArtifactRecord[];
+}
+
+export interface ExportBlueprintResult {
+	blueprint_dir: string;
+	relative_blueprint_dir: string;
+	manifest: BlueprintManifest;
+	evaluation: ReplicationLedgerEvaluation;
+	created_files: string[];
 }

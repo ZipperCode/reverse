@@ -60,6 +60,7 @@ Classify the artifact before invoking heavy tools:
 | **Binary Diffing** | Firmware revisions, patched binaries, compiler variants, two file paths | `binary_diff` (deterministic hashes/blocks/bytes/headers) | `skill://reverse-lab/references/target-routing.md` |
 | **Workflow Orchestration** | PE, ELF, Mach-O, APK, JS, WASM, PCAP, SQLite targets | `reverse_workflow` (deterministic tool plans, state persistence, bounded retry, evidence linking) | `skill://reverse-lab/references/target-routing.md` |
 | **Multi-runtime** | React Native (`.hbc`), Electron (`app.asar`), Flutter (`libapp.so`), Unity (`libil2cpp.so`) | `runtime_analyze` (inventory / hermes / il2cpp / flutter) / `javascript_application` (Electron/ASAR) | `skill://reverse-lab/references/target-routing.md` |
+| **Replication Blueprint** | Full evidence gathering for faithful third-party replication (UI surfaces, feature flows, APIs, storage) | `replication_ledger` / `reverse_workspace(action: "blueprint")` | `skill://replication-blueprint` |
 For detailed gate decision trees and magic byte classification, read `skill://reverse-lab/references/target-routing.md`.
 
 ---
@@ -330,4 +331,5 @@ Load specific reference manuals and domain skills on-demand via `skill://`:
 - `skill://reverse-lab/references/web-protocol.md`: Web and protocol forensics (Browser relay, JS search-first, WASM).
 - `skill://reverse-lab/references/tool-fallback.md`: Tool availability detection, degradation chains, and package manager hints.
 - `skill://vmp-reverse`: VMProtect memory dump, IAT repair, function lifting (Mergen/NoVmp), and Triton symbolic trace analysis.
+- `skill://replication-blueprint`: Complete evidence-backed software replication blueprinting (UI surfaces, feature flows, interface contracts, persistence effects, readiness audit, blueprint bundle export).
 - `skill://reverse-tool-guide/SKILL.md`: Capability discovery contract, base vs. optional tool policies, and trusted catalog reference.

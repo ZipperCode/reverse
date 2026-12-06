@@ -9,6 +9,7 @@ Actions:
   - Emits `.reverse/findings/findings.json` and `findings.md`.
   - Safely copies small scripts/dumps (<= 1 MiB) to `.reverse/scripts/` and `.reverse/dumps/` while recording large files as safe references.
   - Produces executive summaries in `.reverse/reports/workflow_report.md` and `findings_report.md`.
+- `blueprint`: Export a self-contained replication evidence blueprint package under `.reverse/blueprint/` (or `output_dir`) combining `replication_ledger`, hydrated `EvidenceStore` records, per-feature dossiers, structured UI/interface/persistence indexes, open gaps, and safe copies of referenced artifacts.
 - `status`: Inspect local `.reverse/` workspace integrity, validate `manifest.json`, check standard directory layout, and report file counts.
 - `manifest`: Read and parse the workspace `manifest.json` file.
 - `clean`: Safely clean experimental artifacts or dump files while strictly preserving verified baselines, originals, evidence, rollback archives, and user scripts.
@@ -63,5 +64,8 @@ reverse_workspace(action: "record", workflow_id: "wf_rw_018f...", run_id: "run_0
 
 // 7. 只读检索历史实验与复用脚本，不修改已有记录
 reverse_workspace(action: "recall", target_hash: "e3b0c442...", query: "xor key", limit: 5)
+
+// 8. Export self-contained replication blueprint package
+reverse_workspace(action: "blueprint")
 ```
 </examples>

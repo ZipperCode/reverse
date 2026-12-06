@@ -1,10 +1,9 @@
 /**
  * Bundled Reverse-Engineering Skills Provider
  *
- * The seven reverse skills (`reverse-lab`, `reverse-tool-guide`,
- * `android-reverse`, `windows-reverse`, `web-protocol-reverse`,
- * `native-binary-reverse`, `vmp-reverse`) also live in
- * the package source tree as `./builtin-skills/<name>/`. The repository-root
+ * The bundled reverse skills (`reverse-lab`, `reverse-tool-guide`,
+ * `replication-blueprint`, `android-reverse`, `windows-reverse`,
+ * `web-protocol-reverse`, `native-binary-reverse`, `vmp-reverse`) also live in
  * `.agents/skills/` entries are directory symlinks to these canonical directories,
  * ensuring a single source of truth for both project discovery and bundled
  * distribution while compiled binaries embed the canonical assets.
@@ -27,6 +26,7 @@ import { createSourceMeta } from "./helpers";
 // Raw SKILL.md and reference entrypoints.
 import androidReversePathRaw from "./builtin-skills/android-reverse/SKILL.md" with { type: "file" };
 import nativeBinaryReversePathRaw from "./builtin-skills/native-binary-reverse/SKILL.md" with { type: "file" };
+import replicationBlueprintPathRaw from "./builtin-skills/replication-blueprint/SKILL.md" with { type: "file" };
 import reverseLabPathRaw from "./builtin-skills/reverse-lab/SKILL.md" with { type: "file" };
 import reverseToolGuidePathRaw from "./builtin-skills/reverse-tool-guide/SKILL.md" with { type: "file" };
 import webProtocolReversePathRaw from "./builtin-skills/web-protocol-reverse/SKILL.md" with { type: "file" };
@@ -52,6 +52,7 @@ function normalizeAssetPath(assetPath: string, moduleDir: string = import.meta.d
 
 const androidReversePath = normalizeAssetPath(androidReversePathRaw);
 const nativeBinaryReversePath = normalizeAssetPath(nativeBinaryReversePathRaw);
+const replicationBlueprintPath = normalizeAssetPath(replicationBlueprintPathRaw);
 const reverseLabPath = normalizeAssetPath(reverseLabPathRaw);
 const reverseToolGuidePath = normalizeAssetPath(reverseToolGuidePathRaw);
 const webProtocolReversePath = normalizeAssetPath(webProtocolReversePathRaw);
@@ -79,6 +80,7 @@ const PRIORITY = 1;
 export const BUILTIN_SKILL_SOURCES: readonly { name: string; path: string }[] = [
 	{ name: "android-reverse", path: androidReversePath },
 	{ name: "native-binary-reverse", path: nativeBinaryReversePath },
+	{ name: "replication-blueprint", path: replicationBlueprintPath },
 	{ name: "reverse-lab", path: reverseLabPath },
 	{ name: "reverse-tool-guide", path: reverseToolGuidePath },
 	{ name: "vmp-reverse", path: vmpReversePath },
@@ -108,6 +110,9 @@ export const BUILTIN_SKILL_LOGICAL_FILES: Record<string, Record<string, string>>
 	},
 	"native-binary-reverse": {
 		"SKILL.md": nativeBinaryReversePath,
+	},
+	"replication-blueprint": {
+		"SKILL.md": replicationBlueprintPath,
 	},
 	"reverse-lab": {
 		"SKILL.md": reverseLabPath,

@@ -716,12 +716,12 @@ export const REVERSE_TASK_AUTOLOAD_SKILLS = ["reverse-lab"] as const;
 
 const REVERSE_TASK_PATTERNS = [
 	/\b(?:reverse(?:[-_\s]?engineer(?:ing|ed|s)?|[-_\s]?eng)\b|\breversing\b|decompil(?:e|ation|ed|er|ing|es)?|disassembl(?:e|y|ed|er|ing|es)?)\b/i,
-	/\b(?:apktool|jadx|droidasc|android_package_inspect|dex_patch|apk_artifact|app_experiment|runtime_analyze|network_replay|mitm_capture|radare2|r2mcp|ghidra|ghidra_inspect|analyzeHeadless|ida-?pro|idapro|idalib|r2_inspect|dotnet_inspect|r2pipe|frida|pcap_inspect|sqlite_inspect|firmware_inspect|crashdump_inspect|binary_metadata_inspect|evm_inspect|binary_diff|reverse_workflow|reverse_runtime_session|reverse_knowledge|reverse_dynamic_evidence|reverse_capability|native_mcp_session|x64dbg|binwalk|vbindiff|triton_analyze|vmp_dump|native_devirtualize|vmprotect|vmpdump|novmp|mergen|blutter|il2cppdumper|dex_unpack|dex_repair|dex_search|deobfuscate|instruction_trace|native_recover|ollvm|flattening|d810|simplify|msynth|blackdex|dexkit)\b/i,
+	/\b(?:apktool|jadx|droidasc|android_package_inspect|dex_patch|apk_artifact|app_experiment|runtime_analyze|network_replay|mitm_capture|radare2|r2mcp|ghidra|ghidra_inspect|analyzeHeadless|ida-?pro|idapro|idalib|r2_inspect|dotnet_inspect|r2pipe|frida|pcap_inspect|sqlite_inspect|firmware_inspect|crashdump_inspect|binary_metadata_inspect|evm_inspect|binary_diff|reverse_workflow|reverse_runtime_session|reverse_knowledge|reverse_workspace|replication_ledger|reverse_dynamic_evidence|reverse_capability|native_mcp_session|x64dbg|binwalk|vbindiff|triton_analyze|vmp_dump|native_devirtualize|vmprotect|vmpdump|novmp|mergen|blutter|il2cppdumper|dex_unpack|dex_repair|dex_search|deobfuscate|instruction_trace|native_recover|ollvm|flattening|d810|simplify|msynth|blackdex|dexkit)\b/i,
 	/\b(?:mach-o|macho|fat\s+binary|pe32\+?|elf(?:32|64)?|minidump|coredump|uimage|squashfs|bytecode|evm)\b/i,
 	/\b\w+\.(?:apk|dex|dylib|so|dll|exe|ipa|aab|pcap|pcapng|sqlite|sqlite3|db|dmp|dump|bin|rom|img|evm|har)\b/i,
 	/AndroidManifest(?:\.xml)?/i,
 	/\b(?:har\b.*?\b(?:authz|api|token|traffic|request|header|trace)|(?:api|token|session|header)\b.*?\bhar\b|api[-_\s]?authz|authz[-_\s]?token)\b/i,
-	/(?:逆向|反编译|反汇编|脱壳|抓包|抓包分析|协议逆向|协议分析|接口逆向|鉴权分析|固件|崩溃转储|转储|字节码|二进制(?:逆向|分析|审计|破解|漏洞|安全|静态分析|动态分析|差异|比对))/,
+	/(?:逆向|反编译|反汇编|脱壳|抓包|抓包分析|协议逆向|协议分析|接口逆向|鉴权分析|固件|崩溃转储|转储|字节码|复刻蓝图|复刻证据|二进制(?:逆向|分析|审计|破解|漏洞|安全|静态分析|动态分析|差异|比对))/,
 ];
 
 export function isReverseTask(assignment?: string, context?: string): boolean {
@@ -809,6 +809,15 @@ export function resolveTargetReverseSkills(assignment?: string, context?: string
 
 	if (isWindows) {
 		selected.add("windows-reverse");
+	}
+
+	// 完整复刻蓝图证据路由
+	const isReplicationBlueprint =
+		/\b(?:replication[-_\s]?blueprint|replication_ledger|blueprint_ledger|replication[-_\s]?spec|business[-_\s]?logic[-_\s]?replication)\b/i.test(
+			text,
+		) || /(?:复刻蓝图|复刻证据|完整复刻|业务复刻)/.test(text);
+	if (isReplicationBlueprint) {
+		selected.add("replication-blueprint");
 	}
 
 	return Array.from(selected);

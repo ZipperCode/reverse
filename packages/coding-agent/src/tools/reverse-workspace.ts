@@ -10,6 +10,7 @@ import { EvidenceStore } from "../evidence/store";
 import { ReverseWorkflowStore } from "../reverse-workflow/store";
 import {
 	exportWorkflowToWorkspace,
+	exportReplicationBlueprint,
 	inspectWorkspace,
 	loadWorkspaceManifest,
 	cleanWorkspace,
@@ -19,6 +20,7 @@ import {
 	DEFAULT_WORKSPACE_DIR,
 	type ReverseWorkspaceManifest,
 	type InspectWorkspaceResult,
+	type ExportBlueprintResult,
 	type CleanWorkspaceResult,
 	type AnalysisRunPaths,
 	type AnalysisRunRecord,
@@ -31,15 +33,16 @@ export type { RecordConflictRecovery };
 
 const reverseWorkspaceSchema = type({
 	action: type
-		.enumerated("export", "status", "manifest", "clean", "begin", "record", "recall")
+		.enumerated("export", "blueprint", "status", "manifest", "clean", "begin", "record", "recall")
 		.describe(
-			"Workspace action: export (write standardized .reverse/ workspace), status (inspect .reverse/ workspace integrity and layout), manifest (read manifest.json), clean (safely remove dump files while preserving reports), begin (分配实验运行目录并记录输入哈希；开展新实验前必须调用), record (终结实验记录并关联步骤产物引用；已终结 run 不可追加产物或改写摘要，开展新实验请先 begin), recall (只读检索项目历史实验记录)",
+			"Workspace action: export (write standardized .reverse/ workspace), blueprint (export self-contained .reverse/blueprint/ replication evidence package from replication_ledger + EvidenceStore), status (inspect .reverse/ workspace integrity and layout), manifest (read manifest.json), clean (safely remove dump files while preserving reports), begin (分配实验运行目录并记录输入哈希；开展新实验前必须调用), record (终结实验记录并关联步骤产物引用；已终结 run 不可追加产物或改写摘要，开展新实验请先 begin), recall (只读检索项目历史实验记录)",
 		),
 	"workflow_id?": type("string").describe(
-		"Workflow identifier (required for begin/record; optional for export/status/manifest/clean/recall)",
+		"Workflow identifier (required for begin/record; optional for export/blueprint/status/manifest/clean/recall)",
 	),
 	"id?": type("string").describe("Alias for workflow_id"),
 	"workspace_path?": type("string").describe("Target workspace directory (defaults to '.reverse' in project root)"),
+	"output_dir?": type("string").describe("Optional custom blueprint export directory relative to project root (for blueprint)"),
 	"format_type?": type.enumerated("markdown", "json").describe("Report format: 'markdown' (default) or 'json'"),
 	"clean_dumps_only?": type("boolean").describe(
 		"When cleaning, remove only dumps while keeping scripts (default false: cleans dumps and scripts)",
@@ -84,9 +87,10 @@ const reverseWorkspaceSchema = type({
 export type ReverseWorkspaceParams = typeof reverseWorkspaceSchema.infer;
 
 export interface ReverseWorkspaceDetails {
-	action: "export" | "status" | "manifest" | "clean" | "begin" | "record" | "recall";
+	action: "export" | "blueprint" | "status" | "manifest" | "clean" | "begin" | "record" | "recall";
 	workspace_dir: string;
 	manifest?: ReverseWorkspaceManifest;
+	blueprint?: ExportBlueprintResult;
 	inspection?: InspectWorkspaceResult;
 	clean_result?: CleanWorkspaceResult;
 	cancelled?: boolean;
@@ -128,7 +132,7 @@ export class ReverseWorkspaceTool implements AgentTool<typeof reverseWorkspaceSc
 				}
 				return "write";
 			}
-			if (action === "export" || action === "begin" || action === "record") {
+			if (action === "export" || action === "blueprint" || action === "begin" || action === "record") {
 				return "write";
 			}
 		}
@@ -617,6 +621,43 @@ export class ReverseWorkspaceTool implements AgentTool<typeof reverseWorkspaceSc
 						...(workflowId ? { workflow_id: workflowId } : {}),
 						recalled_runs: recalledRuns,
 						reusable_script_paths: reusableScriptPaths,
+					},
+				};
+			}
+			case "blueprint": {
+				const evidenceStore = new EvidenceStore({ repositoryRoot: projectDir });
+				const workflowId = params.workflow_id ?? params.id;
+				let workflow = null;
+				if (workflowId) {
+					const workflowStore = new ReverseWorkflowStore({ repositoryRoot: projectDir });
+					workflow = await workflowStore.get(workflowId);
+				}
+
+				const result = await exportReplicationBlueprint({
+					projectDir,
+					workspaceDir: workspacePath,
+					outputDir: params.output_dir,
+					evidenceStore,
+					workflow,
+				});
+
+				const lines = [
+					`# Exported Replication Evidence Blueprint: \`${result.relative_blueprint_dir}\``,
+					"",
+					`- **Readiness**: ${result.evaluation.readiness_percent}% (${result.evaluation.complete_items}/${result.evaluation.in_scope_items} in-scope items complete)`,
+					`- **Open Gaps**: ${result.evaluation.open_gaps.length}`,
+					`- **Unresolved Unknowns**: ${result.manifest.counts.unknowns_count}`,
+					`- **Files Written**: ${result.created_files.length}`,
+					`- **Entry Point**: \`${path.join(result.relative_blueprint_dir, "BLUEPRINT.md")}\``,
+				];
+
+				return {
+					content: [{ type: "text", text: lines.join("\n") }],
+					details: {
+						action: "blueprint",
+						workspace_dir: path.resolve(projectDir, workspacePath),
+						...(workflowId ? { workflow_id: workflowId } : {}),
+						blueprint: result,
 					},
 				};
 			}

@@ -114,6 +114,9 @@ import { ReverseWorkflowTool } from "./reverse-workflow";
 import { ReverseRuntimeSessionTool } from "./reverse-runtime-session";
 import { ReverseKnowledgeTool } from "./reverse-knowledge";
 import { ReverseWorkspaceTool } from "./reverse-workspace";
+import { ReplicationLedgerTool } from "./replication-ledger";
+import { UiSurfaceCaptureTool } from "./ui-surface-capture";
+import { FeatureGraphTool } from "./feature-graph";
 import { ReverseDynamicEvidenceTool } from "./reverse-dynamic-evidence";
 import { ReverseCapabilityTool } from "./reverse-capability";
 import { NativeMcpSessionTool } from "./native-mcp-session";
@@ -697,6 +700,9 @@ export const BUILTIN_TOOLS: Record<BuiltinToolName, ToolFactory> = {
 	reverse_runtime_session: s => new ReverseRuntimeSessionTool(s),
 	reverse_knowledge: s => new ReverseKnowledgeTool(s),
 	reverse_workspace: s => new ReverseWorkspaceTool(s),
+	replication_ledger: s => new ReplicationLedgerTool(s),
+	ui_surface_capture: s => new UiSurfaceCaptureTool(s),
+	feature_graph: s => new FeatureGraphTool(s),
 	reverse_dynamic_evidence: s => new ReverseDynamicEvidenceTool(s),
 	reverse_capability: s => new ReverseCapabilityTool(s),
 	native_mcp_session: s => new NativeMcpSessionTool(s),
@@ -1102,6 +1108,9 @@ export type { AskToolDetails, QuestionResult } from "@reverse/tui/tools/ask";
 // package). Re-export it so the pi-tui renderer migration doesn't drop it.
 export { askToolRenderer } from "@reverse/tui/tools/ask";
 export { AndroidNativeWorkflowTool } from "./android-native-workflow";
+export { ReplicationLedgerTool } from "./replication-ledger";
+export { UiSurfaceCaptureTool } from "./ui-surface-capture";
+export { FeatureGraphTool } from "./feature-graph";
 export { NativeMcpSessionTool } from "./native-mcp-session";
 export { TritonAnalyzeTool } from "./triton-analyze";
 export { VmpDumpTool } from "./vmp-dump";
