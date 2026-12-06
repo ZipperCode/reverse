@@ -93,6 +93,8 @@ async function main(): Promise<void> {
 			native: crossBuild ?? { platform: process.platform, arch: process.arch },
 			target: crossBuild?.target,
 			executablePath: Bun.env.BUN_COMPILE_EXECUTABLE_PATH || undefined,
+			// Keep Windows standalone binaries under Bun's 256 MiB executable limit (keepNames stays true).
+			minifyIdentifiers: true,
 			skipBuiltinCodesign: shouldAdhocSign,
 		});
 
