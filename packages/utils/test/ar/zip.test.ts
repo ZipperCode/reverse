@@ -5,7 +5,7 @@ import { ArchiveReader } from "../../src/ar/reader";
 import { type ByteSource, memoryByteSource } from "../../src/ar/source";
 import type { ArchiveIndexEntry } from "../../src/ar/types";
 import { encodeZip, readZip, readZipEager, sniffZip } from "../../src/ar/zip";
-import { arFixture as fixture } from "./fixtures";
+import { arFixture as fixture, extractLargestMember } from "./fixtures";
 
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
@@ -172,9 +172,13 @@ test("enforces entry, index, member, and path limits before metadata-driven work
 	for (const limits of [
 		{ ...DEFAULT_ARCHIVE_LIMITS, maxEntries: 1 },
 		{ ...DEFAULT_ARCHIVE_LIMITS, maxIndexSize: 8 },
-		{ ...DEFAULT_ARCHIVE_LIMITS, maxMemberSize: 8 },
 		{ ...DEFAULT_ARCHIVE_LIMITS, maxPathBytes: 4 },
 	]) {
 		await expect(readZip(memoryByteSource(bytes), { limits })).rejects.toBeInstanceOf(ArchiveError);
 	}
+	const oversizedLimits = { ...DEFAULT_ARCHIVE_LIMITS, maxMemberSize: 8 };
+	const oversizedEntries = await readZip(memoryByteSource(bytes), { limits: oversizedLimits });
+	await expect(extractLargestMember("zip", oversizedEntries, oversizedLimits)).rejects.toThrow(
+		"too large to extract",
+	);
 });

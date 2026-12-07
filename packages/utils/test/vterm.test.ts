@@ -31,6 +31,22 @@ async function write(terminal: Terminal, data: string | Uint8Array): Promise<voi
 }
 
 describe("vterm xterm-compatible golden streams", () => {
+	test("line feeds retain the column unless EOL conversion is requested", () => {
+		const raw = new Terminal({ cols: 8, rows: 2 });
+		const converted = new Terminal({ cols: 8, rows: 2, convertEol: true });
+		for (const terminal of [raw, converted]) terminal.write("ab\nc");
+		expect(snapshot(raw).lines).toEqual(["ab", "  c"]);
+		expect(snapshot(converted).lines).toEqual(["ab", "c"]);
+	});
+
+	test("discarding scrollback preserves the visible screen, cursor and pending escape sequence", () => {
+		const terminal = new Terminal({ cols: 8, rows: 2, convertEol: true });
+		terminal.write("first\nsecond\nlast\x1b[");
+		terminal.discardScrollback();
+		terminal.write("2D!");
+		expect(snapshot(terminal)).toMatchObject({ lines: ["second", "la!t"], baseY: 0, viewportY: 0, cursorX: 3 });
+	});
+
 	test("wraps command output and preserves physical-line metadata", async () => {
 		const terminal = new Terminal({ cols: 8, rows: 3, scrollback: 5, allowProposedApi: true });
 		await write(terminal, "command output wraps");

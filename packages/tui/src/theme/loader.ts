@@ -25,6 +25,16 @@ export function getBuiltinThemes(): Record<string, ThemeJson> {
 	return BUILTIN_THEMES;
 }
 
+/**
+ * Path a custom theme named `name` is read from. A path separator is refused: it is the only way
+ * a name leaves the themes directory, and a `..` segment needs one. The refusal is the unknown-theme
+ * error, so the caller falls back as it does for any missing name.
+ */
+export function customThemePath(name: string): string {
+	if (/[\\/]/.test(name)) throw new Error(`Theme not found: ${name}`);
+	return path.join(getCustomThemesDir(), `${name}.json`);
+}
+
 export async function getAvailableThemes(): Promise<string[]> {
 	const themes = new Set<string>(Object.keys(getBuiltinThemes()));
 	const customThemesDir = getCustomThemesDir();
@@ -108,13 +118,11 @@ function parseThemeJson(name: string, content: string): ThemeJson {
 
 export async function loadThemeJson(name: string): Promise<ThemeJson> {
 	const builtinThemes = getBuiltinThemes();
-	if (name in builtinThemes) {
+	if (Object.hasOwn(builtinThemes, name)) {
 		return builtinThemes[name];
 	}
-	const customThemesDir = getCustomThemesDir();
-	const themePath = path.join(customThemesDir, `${name}.json`);
 	try {
-		return parseThemeJson(name, await Bun.file(themePath).text());
+		return parseThemeJson(name, await Bun.file(customThemePath(name)).text());
 	} catch (error) {
 		if (isEnoent(error)) throw new Error(`Theme not found: ${name}`);
 		throw error;
@@ -124,12 +132,11 @@ export async function loadThemeJson(name: string): Promise<ThemeJson> {
 /** Load a theme definition synchronously for the first terminal frame. */
 export function loadThemeJsonSync(name: string): ThemeJson {
 	const builtinThemes = getBuiltinThemes();
-	if (name in builtinThemes) {
+	if (Object.hasOwn(builtinThemes, name)) {
 		return builtinThemes[name];
 	}
-	const themePath = path.join(getCustomThemesDir(), `${name}.json`);
 	try {
-		return parseThemeJson(name, fs.readFileSync(themePath, "utf8"));
+		return parseThemeJson(name, fs.readFileSync(customThemePath(name), "utf8"));
 	} catch (error) {
 		if (isEnoent(error)) throw new Error(`Theme not found: ${name}`);
 		throw error;

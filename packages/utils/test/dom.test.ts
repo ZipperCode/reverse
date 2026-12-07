@@ -47,6 +47,16 @@ afterEach(async () => {
 });
 
 describe("DOM scraper compatibility", () => {
+	test("reads HTML textarea and title as RCDATA but keeps SVG title as elements", () => {
+		const { document } = parseHTML(
+			"<title>A <b> &amp; B</title><textarea>x <t> &lt;y&gt;</textarea><p>after</p><svg><title><tspan>s</tspan></title></svg>",
+		);
+		expect(document.querySelector("title")?.textContent).toBe("A <b> & B");
+		expect(document.querySelector("textarea")?.textContent).toBe("x <t> <y>");
+		expect(document.querySelector("p")?.textContent).toBe("after");
+		expect(document.querySelector("svg title tspan")?.textContent).toBe("s");
+	});
+
 	test("matches linkedom golden extraction across real scraper pipelines", async () => {
 		const golden = await Bun.file(new URL("golden.json", fixtureDirectory)).json();
 		const searchDoc = parseHTML(await fixture("search-results.html")).document;

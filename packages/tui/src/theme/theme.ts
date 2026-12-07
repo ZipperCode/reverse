@@ -1,5 +1,4 @@
 import * as fs from "node:fs";
-import * as path from "node:path";
 import { detectMacOSAppearance, MacAppearanceObserver } from "@reverse/natives";
 import type { Terminal, TerminalAppearance } from "../terminal";
 import { colorLuma } from "@reverse/utils/color";
@@ -8,7 +7,7 @@ import * as logger from "@reverse/utils/logger";
 import { isTerminalBackgroundQueryTrusted } from "../terminal-multiplexer";
 import { setActiveSymbolTheme } from "./active-symbols";
 import { ansi256ToHex, resolveThemeColors, resolveVarRefs } from "./color";
-import { type CreateThemeOptions, getBuiltinThemes, loadTheme, loadThemeJson, loadThemeSync } from "./loader";
+import { type CreateThemeOptions, customThemePath, getBuiltinThemes, loadTheme, loadThemeJson, loadThemeSync } from "./loader";
 import { type ThemeColor, type ThemeJson } from "./schema";
 import type { SymbolPreset } from "./symbols";
 import type { Theme } from "./theme-class";
@@ -450,13 +449,17 @@ async function startThemeWatcher(): Promise<void> {
 	const customThemesDir = getCustomThemesDir();
 	const watchedThemeName = currentThemeName;
 	const watchedFileName = `${watchedThemeName}.json`;
-	const themeFile = path.join(customThemesDir, watchedFileName);
+	let themeFile: string;
+	try {
+		themeFile = customThemePath(watchedThemeName);
+	} catch {
+		return;
+	}
 
 	// Only watch if the file exists
 	if (!fs.existsSync(themeFile)) {
 		return;
 	}
-
 	const scheduleReload = () => {
 		if (themeReloadTimer) {
 			clearTimeout(themeReloadTimer);
@@ -840,11 +843,11 @@ export function isLightTheme(themeName?: string): boolean {
 	const name = themeName ?? "dark";
 	const builtinThemes = getBuiltinThemes();
 	let themeJson: ThemeJson | undefined;
-	if (name in builtinThemes) {
+	if (Object.hasOwn(builtinThemes, name)) {
 		themeJson = builtinThemes[name];
 	} else {
 		try {
-			const customPath = path.join(getCustomThemesDir(), `${name}.json`);
+			const customPath = customThemePath(name);
 			const content = fs.readFileSync(customPath, "utf-8");
 			themeJson = JSON.parse(content) as ThemeJson;
 		} catch {

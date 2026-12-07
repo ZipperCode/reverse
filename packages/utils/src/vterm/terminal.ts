@@ -15,6 +15,8 @@ export interface TerminalOptions {
 	cols?: number;
 	rows?: number;
 	scrollback?: number;
+	/** Move to column zero on line feeds when output has no PTY line discipline. */
+	convertEol?: boolean;
 	allowProposedApi?: boolean;
 	disableStdin?: boolean;
 }
@@ -96,6 +98,7 @@ export class Terminal {
 	readonly modes: TerminalModes = { applicationCursorKeysMode: false };
 
 	#scrollback: number;
+	readonly #convertEol: boolean;
 	#normal: BufferState;
 	#alternate: BufferState;
 	#active: BufferState;
@@ -125,6 +128,7 @@ export class Terminal {
 		this.cols = Math.max(2, Math.floor(options.cols ?? 80));
 		this.rows = Math.max(1, Math.floor(options.rows ?? 24));
 		this.#scrollback = Math.max(0, Math.floor(options.scrollback ?? 1_000));
+		this.#convertEol = options.convertEol ?? false;
 		this.#scrollBottom = this.rows - 1;
 		this.#normal = createState(this.cols, this.rows);
 		this.#alternate = createState(this.cols, this.rows);
@@ -147,6 +151,15 @@ export class Terminal {
 		const text = typeof data === "string" ? data : this.#decoder.decode(data, { stream: true });
 		this.#parse(text);
 		if (callback) queueMicrotask(callback);
+	}
+
+	/** Drop copied normal-buffer history without resetting the screen, cursor or parser. */
+	discardScrollback(): void {
+		const normal = this.#normal;
+		if (normal.baseY === 0) return;
+		normal.lines = normal.lines.slice(normal.baseY);
+		normal.baseY = 0;
+		normal.viewportY = 0;
 	}
 
 	/** Changes the terminal grid and reflows wrapped normal-buffer lines. */
@@ -274,6 +287,7 @@ export class Terminal {
 			case "\n":
 			case "\v":
 			case "\f":
+				if (this.#convertEol) this.#active.cursorX = 0;
 				this.#lineFeed(false);
 				break;
 			case "\r":

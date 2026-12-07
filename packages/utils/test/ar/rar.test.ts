@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { ArchiveError } from "../../src/ar/error";
 import { DEFAULT_ARCHIVE_LIMITS } from "../../src/ar/limits";
 import { readRar, sniffRar } from "../../src/ar/rar";
+import { RarBits } from "../../src/ar/rar/bit-reader";
 import { memoryByteSource } from "../../src/ar/source";
 import type { ArchiveIndexEntry } from "../../src/ar/types";
-import { arFixture as fixture } from "./fixtures";
+import { arFixture as fixture, extractLargestMember } from "./fixtures";
 
 const EXPECTED_HASHES: Record<string, string> = {
 	"input/hello.txt": "7f1620bec2523375e14494eade9ebdc362926b11904813809c503f2eb691aeff",
@@ -169,10 +170,16 @@ test("RAR corruption, traversal, and limits fail safely", async () => {
 	damagedPayload[payloadOffset] ^= 1;
 	const damagedEntries = await readRar(memoryByteSource(damagedPayload), { limits: DEFAULT_ARCHIVE_LIMITS });
 	await expect(extract(findEntry(damagedEntries, "input/hello.txt"))).rejects.toThrow("CRC32 mismatch");
-	await expect(
-		readRar(memoryByteSource(original), { limits: { ...DEFAULT_ARCHIVE_LIMITS, maxMemberSize: 5 } }),
-	).rejects.toThrow("too large");
+	const oversizedLimits = { ...DEFAULT_ARCHIVE_LIMITS, maxMemberSize: 5 };
+	const oversizedEntries = await readRar(memoryByteSource(original), { limits: oversizedLimits });
+	await expect(extractLargestMember("rar", oversizedEntries, oversizedLimits)).rejects.toThrow("too large");
 	await expect(
 		readRar(memoryByteSource(original), { limits: { ...DEFAULT_ARCHIVE_LIMITS, maxEntries: 1 } }),
 	).rejects.toThrow("too many entries");
+});
+
+test("RarBits rejects out-of-range bit counts", () => {
+	const bits = new RarBits(new Uint8Array(4), 4, 0, "RAR4");
+	expect(() => bits.read(-1)).toThrow("invalid bit count");
+	expect(() => bits.read(32)).toThrow("invalid bit count");
 });

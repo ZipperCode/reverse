@@ -12,6 +12,14 @@ reverse 基于 oh-my-pi 改造，版本号跟随 omp 的稳定版本迭代；每
 - All release-train TypeScript packages, the workspace catalog, native crate versions, and lockfiles use the upstream release version. The independently versioned browser-relay extension and export-viewer package retain their upstream versions.
 - Development uses **Bun 1.4.4**; upstream requires Bun >=1.4.4. Build the native addon before starting the updated CLI; version stamps and new native exports must match.
 
+### v19.4.0 部分移植（非整版升级）
+
+完整同步基线仍为 `v18.15.0`。本次从 [`v19.4.0` (`b28a3d938dfc2dc51a94c4e068e7f5041f77379a`)](https://github.com/can1357/oh-my-pi/releases/tag/v19.4.0) 移植独立改动：归档索引和解码、短 WebP 头的尺寸识别、HTML 标题和文本域的解析、虚拟终端换行和滚动历史，以及流式输出中 Markdown 代码内的字面推理标签。
+
+TUI 沿用 reverse 现有实现，回移表格图表的日优先日期、非 ASCII 单位和非有限值处理，以及按名称加载主题时的路径处理。
+
+这些回移不改变 CLI、工作区包或原生模块的发布版本。任务编排、主动安全实验、提示词模板引擎和新版 TUI 运行时不在本次同步范围。下次完整同步仍从 `v18.15.0` 比较，核对已回移的改动，不从 `v19.4.0` 跳过剩余差异。
+
 ### 18.15.0 integration verification
 
 - 同步 `v18.14.0` → `v18.15.0` 的实现、版本号与锁文件，包含 18.14.1/18.14.2 修复；保持 reverse 命名、独立配置、逆向工具、固定底栏滚动及离线 HTML 导出。上游未发布的 `main`、已移除的共享/发布服务及既有用户提示词不纳入同步。

@@ -289,6 +289,85 @@ describe("wrapLeakedThinkingStream", () => {
 		});
 	});
 
+	describe("literal reasoning tags in Markdown inline code and fences", () => {
+		const unmatchedList = [
+			'- **Contrastive probes** (`"The incorrect option is: `"`, `pos − neg`): crashed `74.4 → 39.5` (negation).',
+			'- **Next item**: mentions `<think>` as literal text.',
+		].join("\n");
+
+		for (const [name, input] of [
+			["unmatched backtick in an earlier list item", unmatchedList],
+			["table-cell code after a stray backtick", "A stray ` here.\n| Name | Example |\n| --- | --- |\n| tag | `<think>` |\nActual answer."],
+			["span continuing onto a prose line", "Quote `a\nb <think>` here."],
+		] as const) {
+			it(`keeps a quoted <think> visible (${name})`, async () => {
+				for (const chunks of [[input], [...input]]) {
+					const { result } = await runLeakedText(chunks);
+					expect(result.content.map(b => b.type)).toEqual(["text"]);
+					expect(texts(result)).toEqual([input]);
+				}
+			});
+		}
+
+		it("heals a leaked tag after a paragraph that left a backtick unmatched", async () => {
+			const input = "Run the `grep first.\n\n<think>plan</think>Answer.";
+			for (const chunks of [[input], [...input]]) {
+				const { result } = await runLeakedText(chunks);
+				expect(result.content.map(b => b.type)).toEqual(["text", "thinking", "text"]);
+				expect(texts(result)).toEqual(["Run the `grep first.\n\n", "Answer."]);
+				expect(thinks(result).map(b => b.thinking)).toEqual(["plan"]);
+			}
+		});
+
+		for (const [name, input, thinking, text] of [
+			[
+				"close tag quoted in inline code inside reasoning",
+				"<think>Qwen ends with `</think>` alone.</think>Answer.",
+				"Qwen ends with `</think>` alone.",
+				"Answer.",
+			],
+			[
+				"close tag inside a fenced block inside reasoning",
+				"<think>Template:\n```\n<think>\nr\n</think>\n```\nDone.</think>Answer.",
+				"Template:\n```\n<think>\nr\n</think>\n```\nDone.",
+				"Answer.",
+			],
+			[
+				"escaped backtick before close tag",
+				"<think>Explain the escaped backtick \\`.</think>Use `x` here.",
+				"Explain the escaped backtick \\`.",
+				"Use `x` here.",
+			],
+			[
+				"backslash before closing backtick inside code",
+				"<think>Quote `</think>\\` here.</think>Answer.",
+				"Quote `</think>\\` here.",
+				"Answer.",
+			],
+			[
+				"answer fence after unclosed reasoning fence",
+				"<think>Thinking:\n```bash\nx\n</think>\n```ts\nanswer\n```\n",
+				"Thinking:\n```bash\nx\n",
+				"\n```ts\nanswer\n```\n",
+			],
+			[
+				"close tag inside an unclosed fence",
+				"<think>Plan:\n```sh\nls\n</think>Answer.",
+				"Plan:\n```sh\nls\n",
+				"Answer.",
+			],
+		] as const) {
+			it(`handles ${name}`, async () => {
+				for (const chunks of [[input], [...input]]) {
+					const { result } = await runLeakedText(chunks);
+					expect(result.content.map(b => b.type)).toEqual(["thinking", "text"]);
+					expect(thinks(result).map(b => b.thinking)).toEqual([thinking]);
+					expect(texts(result)).toEqual([text]);
+				}
+			});
+		}
+	});
+
 	it("preserves text, thinking, and tool-call signatures across the split", async () => {
 		const leaked = "before ```thinking\nhmm\n``` after";
 		const call: ToolCall = {
