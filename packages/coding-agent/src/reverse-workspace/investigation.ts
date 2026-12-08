@@ -3,7 +3,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent, logger } from "@reverse/utils";
 import { withFileLock } from "@reverse/utils/file-lock";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { EvidenceStore } from "../evidence/store";
 import type { ReverseWorkflowRecord } from "../reverse-workflow/contracts";
 import { ReverseWorkflowStore } from "../reverse-workflow/store";
@@ -577,10 +577,7 @@ function throwFinalizedRunConflict(
 			write: `reverse_workspace(action: "begin", workflow_id: "${workflowId}", step_id: "${existingRun.step_id}", purpose: "...", command: "...")`,
 		},
 	} satisfies RecordConflictRecovery;
-	throw new ToolError(
-		`Conflict recording run '${runId}': ${reasonDetail}。${guide}`,
-		recoveryContext,
-	);
+	throw new ToolError(`Conflict recording run '${runId}': ${reasonDetail}。${guide}`, recoveryContext);
 }
 
 /**

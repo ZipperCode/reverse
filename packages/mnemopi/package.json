@@ -1,7 +1,7 @@
 {
   "type": "module",
   "name": "@reverse/mnemopi",
-  "version": "18.15.0",
+  "version": "19.4.0",
   "description": "Local SQLite memory engine for reverse agents",
   "homepage": "https://github.com/ZipperCode/rev",
   "author": {
@@ -35,7 +35,7 @@
   },
   "scripts": {
     "check": "oxlint . && oxfmt --check --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts' && bun run check:types",
-    "check:types": "tsgo -p tsconfig.json --noEmit",
+    "check:types": "bun check --no-script -p tsconfig.json",
     "lint": "oxlint .",
     "test": "bun test --parallel",
     "fix": "oxlint --fix --fix-suggestions . && bun run fmt",

@@ -1,4 +1,4 @@
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { resolveFridaSessionTarget, type ResolvedFridaSessionTarget } from "./frida-session";
 
 export interface ResolveTraceTargetParams {

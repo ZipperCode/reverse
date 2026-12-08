@@ -7,18 +7,17 @@ Use it for any merge: single file, feature branch, or full release sync.
 
 reverse 基于 oh-my-pi 改造，版本号跟随 omp 的稳定版本迭代；每次升级同步对应版本的功能与修复，并保留 reverse 的逆向能力、命名、独立配置、中文设置与提示词约定。
 
-- Current upstream release: **18.15.0** (`3fedf8d53267e32a6d7521ce725fdcc4a36fdc67`, 2026-11-01).
-- Imported range: `v18.14.0` (`31147f9d1a76608549821c3759f8487b4d66c72d`) → `v18.15.0` (including 18.14.1 and 18.14.2).
-- All release-train TypeScript packages, the workspace catalog, native crate versions, and lockfiles use the upstream release version. The independently versioned browser-relay extension and export-viewer package retain their upstream versions.
+- Current upstream release: **19.4.0** (`b28a3d938dfc2dc51a94c4e068e7f5041f77379a`, 2026-11-30).
+- Imported range: `v18.15.0` (`3fedf8d53267e32a6d7521ce725fdcc4a36fdc67`) → `v19.4.0` (`b28a3d938dfc2dc51a94c4e068e7f5041f77379a`).
+- All release-train TypeScript packages, the workspace catalog, native crate versions, and lockfiles use the upstream release version (`19.4.0`). The independently versioned browser-relay extension (`0.1.0`) and export-viewer package (`16.3.6`) retain their upstream versions.
 - Development uses **Bun 1.4.4**; upstream requires Bun >=1.4.4. Build the native addon before starting the updated CLI; version stamps and new native exports must match.
 
-### v19.4.0 部分移植（非整版升级）
+### 19.4.0 integration verification
 
-完整同步基线仍为 `v18.15.0`。本次从 [`v19.4.0` (`b28a3d938dfc2dc51a94c4e068e7f5041f77379a`)](https://github.com/can1357/oh-my-pi/releases/tag/v19.4.0) 移植独立改动：归档索引和解码、短 WebP 头的尺寸识别、HTML 标题和文本域的解析、虚拟终端换行和滚动历史，以及流式输出中 Markdown 代码内的字面推理标签。
-
-TUI 沿用 reverse 现有实现，回移表格图表的日优先日期、非 ASCII 单位和非有限值处理，以及按名称加载主题时的路径处理。
-
-这些回移不改变 CLI、工作区包或原生模块的发布版本。任务编排、主动安全实验、提示词模板引擎和新版 TUI 运行时不在本次同步范围。下次完整同步仍从 `v18.15.0` 比较，核对已回移的改动，不从 `v19.4.0` 跳过剩余差异。
+- 完整同步 `v18.15.0` → `v19.4.0` 的实现、版本号、Rust workspace（`crates/ast`、`crates/builtins`、`crates/natives` 等）与锁文件；保留 `reverse` 命名、`.reverse` 独立配置目录、逆向工具与技能编排、中文设置、固定底栏滚动及离线 HTML 导出，不引入上游托管分享/发布服务及 `robomp`。
+- 将内置提示词模板从 Handlebars 语法迁移到 Jinja 语法并全量通过 `bun run gen:prompts`（321 declarations, 11 judge assets）与 `bun run gen:compat`（`packages/catalog/src/compat/rules.json`）。
+- 修复兼容层 `@reverse/tui/*` 子路径拦截前缀（`legacy-pi-compat.ts`）、`stats` Windows 绝对路径归一化（`resolveReadPath`）、`natives/loader-state.js` Windows 路径分隔符归一化，以及 `reverse-tool-install.ts` 局部探测过滤与 Windows `java.exe` 路径解析。
+- 确认 `cli.ts` 对 `__omp_worker_*` 误入前缀的显式拒止与 `WORKER_HOST_SELECTOR_PREFIX`（`__reverse_worker_`）/ `DAEMON_WORKER_ARG`（`__reverse_worker_daemon`）一致，防止 daemon 握手失败引发递归重启。
 
 ### 18.15.0 integration verification
 

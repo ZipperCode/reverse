@@ -84,6 +84,14 @@ function extractPrerequisiteBlockFromDetails(details: unknown): DeterministicPre
 			};
 		}
 	}
+	if (Array.isArray(details.toolCommands)) {
+		for (const entry of details.toolCommands) {
+			if (isRecord(entry) && "inner" in entry) {
+				const found = extractPrerequisiteBlockFromDetails(entry.inner);
+				if (found) return found;
+			}
+		}
+	}
 	if (isRecord(details.xdev) && "inner" in details.xdev) {
 		return extractPrerequisiteBlockFromDetails(details.xdev.inner);
 	}
@@ -91,6 +99,13 @@ function extractPrerequisiteBlockFromDetails(details: unknown): DeterministicPre
 }
 function isDependencySatisfiedInDetails(details: unknown, missingDependency: string): boolean {
 	if (!isRecord(details)) return false;
+	if (Array.isArray(details.toolCommands)) {
+		for (const entry of details.toolCommands) {
+			if (isRecord(entry) && "inner" in entry && isDependencySatisfiedInDetails(entry.inner, missingDependency)) {
+				return true;
+			}
+		}
+	}
 	if (isRecord(details.xdev) && "inner" in details.xdev) {
 		return isDependencySatisfiedInDetails(details.xdev.inner, missingDependency);
 	}

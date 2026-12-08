@@ -410,6 +410,14 @@ function unwrapEffectiveDetails(
 	if (!isRecord(details)) {
 		return { effectiveToolName: toolName ?? "unknown", effectiveDetails: undefined };
 	}
+	if ((toolName === "bash" || toolName === undefined) && Array.isArray(details.toolCommands)) {
+		for (const entry of details.toolCommands) {
+			if (isRecord(entry) && typeof entry.tool === "string") {
+				const inner = isRecord(entry.inner) ? entry.inner : undefined;
+				return { effectiveToolName: entry.tool, effectiveDetails: inner ?? details };
+			}
+		}
+	}
 	if (
 		(toolName === "write" || toolName === undefined) &&
 		isRecord(details.xdev) &&

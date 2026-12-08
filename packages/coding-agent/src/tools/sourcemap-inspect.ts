@@ -3,7 +3,7 @@ import type { Stats } from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { formatBytes, prompt } from "@reverse/utils";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -281,7 +281,7 @@ export class SourcemapInspectTool implements AgentTool<typeof sourcemapInspectSc
 		}
 
 		const maxBytes = Math.min(HARD_MAX_BYTES, Math.max(1024, params.max_bytes ?? DEFAULT_MAX_BYTES));
-		const absolutePath = resolveReadPath(requestedPath, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedPath, this.session.cwd);
 
 		let fileStat: Stats;
 		try {

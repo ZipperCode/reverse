@@ -2790,7 +2790,7 @@ export const SKILL_TOOL_CATALOG: Readonly<Record<string, SkillToolDescriptor>> =
 			{ env: "JAVA_HOME" },
 		],
 		probe: deps => {
-			const res = validateJdk8(undefined, deps?.env);
+			const res = validateJdk8(undefined, deps?.env, deps?.which);
 			if (res.valid) {
 				return res.javaHome ?? res.javaBin ?? "jdk8";
 			}
@@ -3060,7 +3060,13 @@ export const SKILL_TOOL_CATALOG: Readonly<Record<string, SkillToolDescriptor>> =
 		description: "Interactive Disassembler and decompiler with idalib integration",
 		optional: true,
 		binaries: ["ida", "ida64", "idat", "idat64"],
-		probe: deps => probeIdaRequirement(deps),
+		probe: deps => {
+			const isSyntheticWhich = deps?.which !== undefined && deps.which !== $which;
+			return probeIdaRequirement({
+				...deps,
+				...(isSyntheticWhich ? { skipSystemScan: true } : {}),
+			});
+		},
 		envPaths: [{ env: "IDADIR" }],
 		searchPaths: {
 			darwin: ["/Applications/IDA*/Contents/MacOS", "~/Applications/IDA*/Contents/MacOS", ...UNIX_SEARCH_PATHS],
@@ -4081,6 +4087,7 @@ export function probePythonTool(deps?: ProbePythonOptions): string | null {
 	const cwd = deps?.cwd ?? process.cwd();
 	const env = deps?.env ?? process.env;
 	const which = deps?.which ?? $which;
+	const isSyntheticWhich = deps?.which !== undefined && deps.which !== $which;
 
 	const candidatePaths: string[] = [];
 	if (deps?.candidates !== undefined) {
@@ -4095,14 +4102,16 @@ export function probePythonTool(deps?: ProbePythonOptions): string | null {
 			}
 		}
 
-		try {
-			const runtimes = enumeratePythonRuntimes(cwd, env);
-			for (const r of runtimes) {
-				if (!candidatePaths.includes(r.pythonPath)) {
-					candidatePaths.push(r.pythonPath);
+		if (!isSyntheticWhich) {
+			try {
+				const runtimes = enumeratePythonRuntimes(cwd, env);
+				for (const r of runtimes) {
+					if (!candidatePaths.includes(r.pythonPath)) {
+						candidatePaths.push(r.pythonPath);
+					}
 				}
-			}
-		} catch {}
+			} catch {}
+		}
 
 		if (deps?.which === undefined) {
 			for (const binName of ["python3", "python"]) {
@@ -4112,11 +4121,29 @@ export function probePythonTool(deps?: ProbePythonOptions): string | null {
 				}
 			}
 		}
-	}
 
+		if (process.platform === "win32" && candidatePaths.length > 1) {
+			candidatePaths.sort((a, b) => {
+				const aAlias = a.toLowerCase().includes("\\windowsapps\\") ? 1 : 0;
+				const bAlias = b.toLowerCase().includes("\\windowsapps\\") ? 1 : 0;
+				return aAlias - bAlias;
+			});
+		}
+	}
 	for (const candidate of candidatePaths) {
 		try {
-			if (!fs.existsSync(candidate) || fs.statSync(candidate).isDirectory()) {
+			if (!fs.existsSync(candidate)) {
+				continue;
+			}
+			let isDir = false;
+			try {
+				isDir = fs.statSync(candidate).isDirectory();
+			} catch {
+				// Windows App Execution Aliases (IO_REPARSE_TAG_APPEXECLINK) throw EACCES on statSync
+				// even though spawnSync executes them; fall back to lstatSync for directory detection.
+				isDir = fs.lstatSync(candidate).isDirectory();
+			}
+			if (isDir) {
 				continue;
 			}
 		} catch {

@@ -1,12 +1,6 @@
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
 import { afterEach, describe, expect, it } from "bun:test";
-import { probeRelayServer } from "../src/tools/browser/relay/daemon";
+import { probeRelayServer, waitForRelayExtension } from "../src/tools/browser/relay/probe";
 import { startRelayServer } from "../src/tools/browser/relay/server";
-
-const repoRoot = path.resolve(import.meta.dir, "../../..");
-const cliEntry = path.join(repoRoot, "packages/coding-agent/src/cli.ts");
 describe("reverse relay isolation & fingerprint verification", () => {
 	const serversToClose: Array<{ stop(closeActiveConnections?: boolean): void | Promise<void> }> = [];
 
@@ -39,18 +33,28 @@ describe("reverse relay isolation & fingerprint verification", () => {
 		serversToClose.push(mockServer);
 		const cdpUrl = `http://127.0.0.1:${mockServer.port}`;
 
-		// 1. Unrelated relay 503 JSON (has otherRelayVersion, no reverseRelayVersion)
-		mockResponse = {
-			status: 503,
-			body: JSON.stringify({
+		// 1. Unrelated or upstream omp relay 503 JSON (no reverseRelayVersion)
+		for (const foreignBody of [
+			{
 				error: "Extension not connected",
 				extensionSeen: false,
 				uptimeMs: 1000,
 				otherRelayVersion: "18.11.2",
 				otherRelayCdpClients: 0,
-			}),
-		};
-		expect(await probeRelayServer(cdpUrl)).toBeFalse();
+			},
+			{
+				error: "relay extension is not connected",
+				ompRelayVersion: "19.4.0",
+				ompRelayInstance: crypto.randomUUID(),
+				ompRelayCdpClients: 0,
+			},
+		]) {
+			mockResponse = {
+				status: 503,
+				body: JSON.stringify(foreignBody),
+			};
+			expect(await probeRelayServer(cdpUrl)).toBeFalse();
+		}
 
 		// 2. Regular Chrome 200 JSON (standard CDP fields only, no reverseRelayVersion)
 		mockResponse = {
@@ -115,89 +119,35 @@ describe("reverse relay isolation & fingerprint verification", () => {
 		// probeRelayServer against real reverse relay must return true
 		expect(await probeRelayServer(relayUrl)).toBeTrue();
 
-		// Occupied old relay refusal:
-		// When a port is occupied by a unrelated relay relay (returning otherRelayVersion),
-		// browser-relay refuses to reuse it and fails cleanly without reuse.
-		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "reverse-relay-isolation-"));
-		try {
-			const occupiedOtherServer = Bun.serve({
-				hostname: "127.0.0.1",
-				port: 0,
-				fetch(req) {
-					const url = new URL(req.url);
-					if (url.pathname === "/json/version") {
-						return new Response(
-							JSON.stringify({
-								error: "Extension not connected",
-								extensionSeen: false,
-								uptimeMs: 1200,
-								otherRelayVersion: "18.11.2",
-								otherRelayCdpClients: 0,
-							}),
-							{
-								status: 503,
-								headers: { "content-type": "application/json" },
-							},
-						);
-					}
-					return new Response("Not found", { status: 404 });
-				},
-			});
-			serversToClose.push(occupiedOtherServer);
-			const occupiedPort = occupiedOtherServer.port;
-
-			// Low-level probe against legacy occupied port must be false
-			expect(await probeRelayServer(`http://127.0.0.1:${occupiedPort}`)).toBeFalse();
-
-			// Subprocess running browser-relay against the legacy occupied port must refuse and exit 1
-			const proc = Bun.spawn([process.execPath, cliEntry, "browser-relay", "-p", String(occupiedPort)], {
-				cwd: tempDir,
-				env: {
-					PATH: process.env.PATH,
-					TMPDIR: process.env.TMPDIR,
-					HOME: tempDir,
-					USERPROFILE: tempDir,
-					NO_COLOR: "1",
-				},
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-			const [exitCode, stdout, stderr] = await Promise.all([
-				proc.exited,
-				new Response(proc.stdout).text(),
-				new Response(proc.stderr).text(),
-			]);
-
-			expect(exitCode).toBe(1);
-			expect(stderr).toContain(`Port ${occupiedPort} is in use by something that is not an reverse browser relay.`);
-			expect(stdout).not.toContain("already running");
-
-			// In contrast, running browser-relay against the real reverse relay port must detect it and exit 0
-			const procOk = Bun.spawn([process.execPath, cliEntry, "browser-relay", "-p", String(realRelay.port)], {
-				cwd: tempDir,
-				env: {
-					PATH: process.env.PATH,
-					TMPDIR: process.env.TMPDIR,
-					HOME: tempDir,
-					USERPROFILE: tempDir,
-					NO_COLOR: "1",
-				},
-				stdout: "pipe",
-				stderr: "pipe",
-			});
-			const [exitCodeOk, stdoutOk] = await Promise.all([
-				procOk.exited,
-				new Response(procOk.stdout).text(),
-				new Response(procOk.stderr).text(),
-			]);
-
-			expect(exitCodeOk).toBe(0);
-			expect(stdoutOk).toContain(
-				`reverse browser relay already running on http://127.0.0.1:${realRelay.port}; nothing to do.`,
-			);
-		} finally {
-			await fs.rm(tempDir, { recursive: true, force: true });
-		}
+		// Occupied foreign / upstream omp relay refusal:
+		// When a port is occupied by an upstream omp or unrelated relay, probeRelayServer rejects it
+		// and waitForRelayExtension refuses to treat it as ready.
+		const occupiedOtherServer = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(req) {
+				const url = new URL(req.url);
+				if (url.pathname === "/json/version") {
+					return new Response(
+						JSON.stringify({
+							error: "Extension not connected",
+							ompRelayVersion: "19.4.0",
+							ompRelayInstance: crypto.randomUUID(),
+							ompRelayCdpClients: 0,
+						}),
+						{
+							status: 200,
+							headers: { "content-type": "application/json" },
+						},
+					);
+				}
+				return new Response("Not found", { status: 404 });
+			},
+		});
+		serversToClose.push(occupiedOtherServer);
+		const occupiedUrl = `http://127.0.0.1:${occupiedOtherServer.port}`;
+		expect(await probeRelayServer(occupiedUrl)).toBeFalse();
+		expect(await waitForRelayExtension(occupiedUrl)).toBe("outdated-relay");
 	});
 
 	it("probes default relay port without colliding with ambient services", async () => {

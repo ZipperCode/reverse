@@ -1,6 +1,5 @@
 /**
- * Local IDA Pro install detection. IDA features (`read` views, the `ida` tool) are only
- * exposed when {@link cfgIdaAvailable} finds an install shipping idalib.
+ * Local IDA Pro install detection used by disassembler backend selection.
  *
  * Detection is synchronous because tool gating and prompt rendering are synchronous; it runs
  * once per settings input change (memoized by the registry), never per call.
@@ -10,7 +9,6 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $env, $which, getMCPConfigPath, getProjectDir, logger, type WhichOptions } from "@reverse/utils";
-import { combine } from "../config/registry";
 import type { Settings } from "../config/settings";
 import {
 	enumeratePythonRuntimes,
@@ -18,7 +16,8 @@ import {
 	type PythonRuntime,
 	resolveExplicitPythonRuntime,
 } from "../eval/py/runtime";
-import { cfgIdaEnabled, cfgIdaInstallDir, cfgIdaPython } from "./settings";
+import type { MCPManagerApi } from "../mcp/manager";
+import { cfgIdaInstallDir, cfgIdaPython } from "./settings";
 
 export interface LocateIdaOptions {
 	env?: Record<string, string | undefined>;
@@ -29,6 +28,8 @@ export interface LocateIdaOptions {
 	installDir?: string;
 	python?: string;
 	cwd?: string;
+	/** Skip host registry and default drive/install-directory scans (for isolated tests). */
+	skipSystemScan?: boolean;
 }
 const IDA_BINARIES: Record<string, readonly string[]> = {
 	win32: ["ida.exe", "idat.exe", "ida64.exe", "idat64.exe", "idaq.exe", "idaq64.exe", "idalib.dll"],
@@ -253,13 +254,13 @@ export function locateIdaInstall(configured?: string, options: LocateIdaOptions 
 		} catch {}
 	}
 
-	const registryDirs = targetPlatform === "win32" ? readRegistryIdaDirs() : [];
+	const registryDirs = targetPlatform === "win32" && !options.skipSystemScan ? readRegistryIdaDirs() : [];
 	const candidates = [
-		options.env?.IDADIR ?? $env.IDADIR,
-		...configuredInstallDirs(env, targetPlatform),
+		options.skipSystemScan ? options.env?.IDADIR : (options.env?.IDADIR ?? $env.IDADIR),
+		...(options.skipSystemScan ? [] : configuredInstallDirs(env, targetPlatform)),
 		...registryDirs,
 		...pathDirs,
-		...defaultInstallDirs(targetPlatform, env),
+		...(options.skipSystemScan ? [] : defaultInstallDirs(targetPlatform, env)),
 	].filter((dir): dir is string => typeof dir === "string" && dir.length > 0 && fs.existsSync(dir));
 
 	const withIdalib = candidates.find(dir => hasIdalib(dir, targetPlatform));
@@ -296,10 +297,10 @@ export function probeIdaTool(options: LocateIdaOptions = {}): string | null {
 		}
 	}
 
-	const registryDirs = targetPlatform === "win32" ? readRegistryIdaDirs() : [];
+	const registryDirs = targetPlatform === "win32" && !options.skipSystemScan ? readRegistryIdaDirs() : [];
 	const candidates = [
-		options.env?.IDADIR ?? $env.IDADIR,
-		...configuredInstallDirs(env, targetPlatform),
+		options.skipSystemScan ? options.env?.IDADIR : (options.env?.IDADIR ?? $env.IDADIR),
+		...(options.skipSystemScan ? [] : configuredInstallDirs(env, targetPlatform)),
 		...registryDirs,
 		...defaultInstallDirs(targetPlatform, env),
 	].filter((dir): dir is string => typeof dir === "string" && dir.length > 0 && fs.existsSync(dir));
@@ -600,11 +601,9 @@ export function probeIdaRequirement(
 	return null;
 }
 
-/** IDA install directory when `ida.enabled` is on and an install is found; undefined otherwise. */
-export const cfgIdaInstall = combine(
-	{ enabled: cfgIdaEnabled, installDir: cfgIdaInstallDir },
-	({ enabled, installDir }) =>
-		enabled ? locateIdaInstall(installDir?.trim() || undefined, { requireIdalib: true }) : undefined,
+/** Installed IDA directory with idalib, independent of backend selection. */
+export const cfgIdaInstall = cfgIdaInstallDir.map(dir =>
+	locateIdaInstall(dir?.trim() || undefined, { requireIdalib: true }),
 );
 
 /** Whether IDA features (`read` views, the `ida` tool) are exposed. */
@@ -632,10 +631,12 @@ export interface IdaBackendStatus {
 
 export function getIdaBackendStatus(
 	options: LocateIdaOptions & {
-		mcpManager?: {
-			getConnectionStatus(name: string): string;
-			getAllServerNames(): string[];
-		};
+		mcpManager?:
+			| MCPManagerApi
+			| {
+					getConnectionStatus(name: string): string;
+					getAllServerNames(): string[];
+			  };
 		cwd?: string;
 		agentDir?: string;
 		readMcpConfig?: (path: string) => unknown;
@@ -689,11 +690,21 @@ export function getIdaBackendStatus(
 	let mcpBridgeConnected = false;
 
 	if (options.mcpManager) {
-		const allNames = options.mcpManager.getAllServerNames();
-		const matchedName = allNames.find(n => n.toLowerCase() === "ida-mcp" || n.toLowerCase() === "ida");
-		if (matchedName) {
-			mcpBridgeConfigured = true;
-			mcpBridgeConnected = options.mcpManager.getConnectionStatus(matchedName) === "connected";
+		if ("listServers" in options.mcpManager) {
+			const matched = options.mcpManager
+				.listServers()
+				.find(s => s.name.toLowerCase() === "ida-mcp" || s.name.toLowerCase() === "ida");
+			if (matched) {
+				mcpBridgeConfigured = true;
+				mcpBridgeConnected = matched.status === "connected";
+			}
+		} else {
+			const allNames = options.mcpManager.getAllServerNames();
+			const matchedName = allNames.find(n => n.toLowerCase() === "ida-mcp" || n.toLowerCase() === "ida");
+			if (matchedName) {
+				mcpBridgeConfigured = true;
+				mcpBridgeConnected = options.mcpManager.getConnectionStatus(matchedName) === "connected";
+			}
 		}
 	}
 

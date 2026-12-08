@@ -269,4 +269,14 @@ export const contextSettingsZhCN: Record<string, SettingTranslation> = {
 		label: "禁用规则",
 		description: "要完全忽略的规则名称（适用于捆绑默认规则和你自己的规则）",
 	},
+	"compaction.handoffTimeoutSeconds": {
+		label: "交接文档超时",
+		description: "生成交接文档允许的最大秒数，超时后视为失败并尝试下一种自动压缩方法；0 表示不限时",
+		options: {
+			"0": { label: "关闭", description: "无时间限制" },
+			"300": { label: "5 分钟" },
+			"600": { label: "10 分钟" },
+			"1800": { label: "30 分钟" },
+		},
+	},
 };

@@ -57,9 +57,9 @@ export function inferEditErrorKindFromText(text: string): string | undefined {
 }
 
 /**
- * Extract the engine's `errorKind` from a failed `edit` tool result or a `write` to `xd://edit`.
- * Direct calls store `details.errorKind`; `xd://edit` calls wrap inner details under `details.xdev.inner`.
- * 仅当 `details.xdev.tool === "edit"` 时解包 `xdev.inner`，避免将其他 `xd://` 设备的错误误计入编辑拒绝；
+ * Extract the engine's `errorKind` from a failed `edit` tool result, a `bash` tool-command
+ * dispatch (`details.toolCommands`), or a legacy `write` to `xd://edit` (`details.xdev.inner`).
+ * 仅当 `tool === "edit"` 时解包 `inner`，避免将其他工具命令或设备的错误误计入编辑拒绝；
  * `allowTextFallback` 默认关闭以保证实时会话统计仅依赖结构化 `errorKind`，历史 JSONL 回放再按需开启文本推断。
  */
 export function extractEditErrorKind(
@@ -69,9 +69,34 @@ export function extractEditErrorKind(
 	if (result.isError !== true) return undefined;
 	const { toolName, details } = result;
 	const isDirectEdit = toolName === undefined || toolName === "edit";
-	let isXdevEdit = false;
-	let xdevInnerErrorKind: string | undefined;
+	let isWrappedEdit = false;
+	let wrappedInnerErrorKind: string | undefined;
 	if (
+		(toolName === undefined || toolName === "bash") &&
+		details &&
+		typeof details === "object" &&
+		"toolCommands" in details &&
+		Array.isArray(details.toolCommands)
+	) {
+		for (const entry of details.toolCommands) {
+			if (entry && typeof entry === "object" && "tool" in entry && entry.tool === "edit") {
+				isWrappedEdit = true;
+				if (
+					"inner" in entry &&
+					entry.inner &&
+					typeof entry.inner === "object" &&
+					"errorKind" in entry.inner &&
+					typeof entry.inner.errorKind === "string" &&
+					entry.inner.errorKind.length > 0
+				) {
+					wrappedInnerErrorKind = entry.inner.errorKind;
+					break;
+				}
+			}
+		}
+	}
+	if (
+		!isWrappedEdit &&
 		(toolName === undefined || toolName === "write") &&
 		details &&
 		typeof details === "object" &&
@@ -81,7 +106,7 @@ export function extractEditErrorKind(
 		"tool" in details.xdev &&
 		details.xdev.tool === "edit"
 	) {
-		isXdevEdit = true;
+		isWrappedEdit = true;
 		if (
 			"inner" in details.xdev &&
 			details.xdev.inner &&
@@ -90,10 +115,10 @@ export function extractEditErrorKind(
 			typeof details.xdev.inner.errorKind === "string" &&
 			details.xdev.inner.errorKind.length > 0
 		) {
-			xdevInnerErrorKind = details.xdev.inner.errorKind;
+			wrappedInnerErrorKind = details.xdev.inner.errorKind;
 		}
 	}
-	if (!isDirectEdit && !isXdevEdit) return undefined;
+	if (!isDirectEdit && !isWrappedEdit) return undefined;
 
 	if (
 		isDirectEdit &&
@@ -105,7 +130,7 @@ export function extractEditErrorKind(
 	) {
 		return details.errorKind;
 	}
-	if (xdevInnerErrorKind) return xdevInnerErrorKind;
+	if (wrappedInnerErrorKind) return wrappedInnerErrorKind;
 	if (options?.allowTextFallback) {
 		const { content } = result;
 		let text = "";

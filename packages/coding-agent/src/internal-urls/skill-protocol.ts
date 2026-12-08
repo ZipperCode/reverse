@@ -15,6 +15,7 @@ import * as path from "node:path";
 import { isEnoent, logger, withTimeout } from "@reverse/utils";
 import { resolveContainedPath } from "../discovery/contained-path";
 import { resolveBuiltinSkillTarget } from "../discovery/builtin-skills";
+import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import { checkToolRequirements, missingRequirementNotice } from "../extensibility/skill-requirements";
 import {
 	findStaleSkillStandIn,
@@ -24,7 +25,7 @@ import {
 	type Skill,
 	type SkillRediscoveryHost,
 } from "../extensibility/skills";
-import { MCPManager } from "../mcp/manager";
+import { MCPManager, type MCPManagerApi } from "../mcp/manager";
 import skillDoc from "../prompts/internal-urls/skill.md" with { type: "text" };
 import {
 	buildDirectoryResource,
@@ -213,13 +214,42 @@ async function isStaleTarget(
 	return isSkillSuperseded(target.skill, host);
 }
 
+/** {@link findUrlSkill}, or undefined for a name no skill in `skills` owns. */
+function findKnownUrlSkill(url: InternalUrl, skills: readonly Skill[]): UrlSkill | undefined {
+	try {
+		return findUrlSkill(url, skills);
+	} catch (error) {
+		if (error instanceof UnknownSkillError) return undefined;
+		throw error;
+	}
+}
+
+/**
+ * The skill a skill:// URL names in `skills` or, when it moved on since `skills` was taken, in the
+ * holder's current list, which wins where it names the URL more exactly (a namespaced skill added
+ * since, where `skills` only has the bare skill of the namespace's name); else in skills the holder
+ * rediscovers for the name ({@link SkillRediscoveryHost.rediscoverForUnknownName}): one created or
+ * installed after the list was taken.
+ */
+async function findUrlSkillAnew(
+	url: InternalUrl,
+	skills: readonly Skill[],
+	host: SkillRediscoveryHost,
+): Promise<UrlSkill> {
+	const captured = findKnownUrlSkill(url, skills);
+	const current = host.skills !== skills ? findKnownUrlSkill(url, host.skills) : undefined;
+	if (current && (!captured || current.urlPath.length < captured.urlPath.length)) return current;
+	if (captured) return captured;
+	return findUrlSkill(url, (await host.rediscoverForUnknownName?.()) ?? skills);
+}
+
 /**
  * {@link skillTargetPath}, resolved once more when the skill that owns the target is stale. Its
  * stand-in is the same skill of the same plugin ({@link findStaleSkillStandIn}), which a collision
  * can list under another name, at the same path inside it: first from the holder's current list,
  * when it moved on since `context.skills` was taken (a copied tool session, a read that began
  * before a rediscovery), and only if that is stale too from rediscovered skills
- * ({@link rediscoverSkills}).
+ * ({@link rediscoverSkills}). A name no loaded skill owns is looked up anew ({@link findUrlSkillAnew}).
  */
 async function locateSkillTarget(
 	url: InternalUrl,
@@ -229,10 +259,10 @@ async function locateSkillTarget(
 	contain = false,
 ): Promise<LocatedSkillTarget> {
 	const skills = context?.skills ?? getActiveSkills();
-	const named = findUrlSkill(url, skills);
+	const host = contextRediscoveryHost(skills, context);
+	const named = await findUrlSkillAnew(url, skills, host);
 	let target = await skillTargetPath(url, named, directory, create, contain);
 	let stats = await statIfExists(target.path);
-	const host = contextRediscoveryHost(skills, context);
 	if (await isStaleTarget(target, stats, host)) {
 		const held = host.skills !== skills ? findStaleSkillStandIn(named.skill, host.skills) : undefined;
 		if (held) {
@@ -260,15 +290,15 @@ async function locateSkillTarget(
 
 /** The file or directory resource at a located target; a target removed since it was located rejects with ENOENT. */
 async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Promise<InternalResource> {
-	const { path: targetPath, stats } = target;
+	const { skill, path: targetPath, stats } = target;
 	if (!stats) {
-		if (skillInstructionName(url, [target.skill])) {
+		if (skillInstructionName(url, [skill])) {
 			throw new StaleSkillMetadataError(
-				`Stale skill metadata: skill "${target.skill.name}" has no instruction file at ${targetPath}. Refresh skill discovery or reinstall the skill.`,
+				`Stale skill metadata: skill "${skill.name}" has no instruction file at ${targetPath}. Refresh skill discovery or reinstall the skill.`,
 			);
 		}
 		throw new MissingSkillResourceError(
-			`Skill resource missing: ${url.href}\nResolved target: ${targetPath}\nVerify the file exists in "${target.skill.baseDir}" or update the skill reference.`,
+			`Skill resource missing: ${url.href}\nResolved target: ${targetPath}\nVerify the file exists in "${skill.baseDir}" or update the skill reference.`,
 		);
 	}
 
@@ -280,13 +310,19 @@ async function readSkillTarget(url: InternalUrl, target: LocatedSkillTarget): Pr
 	}
 
 	const rawContent = await Bun.file(targetPath).text();
-	const notice = skillInstructionRequirementNotice(url, [target.skill]);
-	const content = notice === undefined ? rawContent : `${notice}\n\n${rawContent}`;
+	let substituted = rawContent;
+	if (skill.pluginRoot !== undefined && contentTypeForPath(targetPath) === "text/markdown") {
+		substituted = substitutePluginRoot(rawContent, skill.pluginRoot);
+	}
+	const notice = skillInstructionRequirementNotice(url, [skill]);
+	if (notice !== undefined) {
+		substituted = `${notice}\n\n${substituted}`;
+	}
 	return {
 		url: url.href,
-		content,
+		content: substituted,
 		contentType: contentTypeForPath(targetPath),
-		size: Buffer.byteLength(content, "utf-8"),
+		size: Buffer.byteLength(substituted, "utf-8"),
 		sourcePath: targetPath,
 		notes: [],
 	};
@@ -313,7 +349,9 @@ export function skillInstructionRequirementNotice(url: InternalUrl, skills?: rea
 	const urlPath = matched.urlPath;
 	const relativeUrlPath = urlPath ? decodeURIComponent(urlPath).replace(/^\/+/, "") : "";
 	if (urlPath && urlPath !== "/" && relativeUrlPath !== "SKILL.md") return undefined;
-	return missingRequirementNotice(checkToolRequirements(matched.skill.requirements ?? []));
+	const required = (matched.skill.requirements ?? []).filter(req => !req.optional);
+	if (required.length === 0) return undefined;
+	return missingRequirementNotice(checkToolRequirements(required));
 }
 
 /**
@@ -350,7 +388,7 @@ export class SkillProtocolHandler implements ProtocolHandler {
 		return host.skillUriAccess ? skillDoc.trim() : undefined;
 	}
 
-	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource> {
+	async resolve(url: InternalUrl, context?: ResolveContext): Promise<InternalResource<string | Buffer>> {
 		let target: LocatedSkillTarget;
 		try {
 			target = await locateSkillTarget(url, context, false);
@@ -362,7 +400,7 @@ export class SkillProtocolHandler implements ProtocolHandler {
 			// Most such names are not MCP resources at all, so one budget caps deferred startup (which
 			// never returns while a handshake hangs and the startup window is 0) plus the catalog wait.
 			const deadline = Date.now() + UNKNOWN_SKILL_MCP_WAIT_MS;
-			let mcpManager: MCPManager | undefined;
+			let mcpManager: MCPManagerApi | undefined;
 			try {
 				mcpManager = await withTimeout(
 					MCPManager.load(),

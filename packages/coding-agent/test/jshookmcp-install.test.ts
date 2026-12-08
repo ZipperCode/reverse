@@ -11,6 +11,7 @@ import {
 	inspectJshookMcp,
 	installJshookMcp,
 } from "../src/extensibility/jshookmcp-install";
+import type { HostedMCPConnection } from "../src/mcp/client";
 import { readMCPConfigFile, writeMCPConfigFile } from "../src/mcp/config-writer";
 import type {
 	MCPServerConfig,
@@ -21,7 +22,7 @@ import type {
 	MCPTransport,
 } from "../src/mcp/types";
 
-function createMockConnection(name: string, config: MCPServerConfig): MCPServerConnection {
+function createMockConnection(name: string, config: MCPServerConfig): HostedMCPConnection {
 	const transport: MCPTransport = {
 		connected: true,
 		request: async <T = unknown>() => ({}) as T,
@@ -39,7 +40,7 @@ function createMockConnection(name: string, config: MCPServerConfig): MCPServerC
 		capabilities: {
 			tools: {},
 		},
-	};
+	} as unknown as HostedMCPConnection;
 }
 
 const mockSearchProfileTools: MCPToolDefinition[] = [
@@ -144,7 +145,7 @@ describe("getJshookMcpServer configuration", () => {
 		expect(server.env?.MCP_TRANSPORT).toBe("stdio");
 		expect(server.env?.MCP_TOOL_PROFILE).toBe("search");
 		expect(server.env?.SEARCH_VECTOR_ENABLED).toBe("false");
-		expect(server.args?.[0]).toContain("dist/index.mjs");
+		expect(server.args?.[0]).toContain(path.join("dist", "index.mjs"));
 	});
 });
 

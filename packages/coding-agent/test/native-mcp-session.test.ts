@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -6,6 +6,7 @@ import * as path from "node:path";
 import { NativeMcpSessionTool, type NativeMcpSessionResult } from "../src/tools/native-mcp-session";
 import type { ToolSession } from "../src/tools/index";
 import { MCPManager } from "../src/mcp/manager";
+import * as nativeMcpInstall from "../src/extensibility/native-mcp-install";
 import {
 	getGhidraMcpInstallDir,
 	getServiceVenvDir,
@@ -17,7 +18,7 @@ import { removeSyncWithRetries } from "@reverse/utils";
 import type { AgentToolResult } from "@reverse/agent";
 
 const FIXTURE_PATH = path.join(import.meta.dir, "fixtures", "mock-native-mcp.ts");
-
+const realGetNativeMcpServer = nativeMcpInstall.getNativeMcpServer;
 function requireDetails(res: AgentToolResult<NativeMcpSessionResult>): NativeMcpSessionResult {
 	expect(res.details).toBeDefined();
 	if (!res.details) {
@@ -40,6 +41,7 @@ describe("NativeMcpSessionTool", () => {
 	});
 
 	afterEach(async () => {
+		vi.restoreAllMocks();
 		await manager.disconnectAll();
 		process.env.PATH = origPath;
 		delete process.env.MOCK_NATIVE_MODE;
@@ -76,6 +78,19 @@ describe("NativeMcpSessionTool", () => {
 			fs.copyFileSync(FIXTURE_PATH, venvPy);
 			fs.chmodSync(venvPy, 0o755);
 		}
+		if (process.platform === "win32") {
+			vi.spyOn(nativeMcpInstall, "getNativeMcpServer").mockImplementation((svc, opts) => {
+				const cfg = realGetNativeMcpServer(svc, opts);
+				if (svc === "x64dbg" || svc === "ghidra") {
+					return {
+						...cfg,
+						command: process.execPath,
+						args: [FIXTURE_PATH, ...(cfg.args ?? [])],
+					};
+				}
+				return cfg;
+			});
+		}
 		if (service === "ghidra") {
 			const ghidraDir = getGhidraMcpInstallDir(agentDir);
 			const extDir = path.join(ghidraDir, "extension");
@@ -90,12 +105,19 @@ describe("NativeMcpSessionTool", () => {
 		const r2 = path.join(binDir, process.platform === "win32" ? "r2.cmd" : "r2");
 		const r2pm = path.join(binDir, process.platform === "win32" ? "r2pm.cmd" : "r2pm");
 		const r2mcp = path.join(binDir, process.platform === "win32" ? "r2mcp.cmd" : "r2mcp");
-		fs.copyFileSync(FIXTURE_PATH, r2);
-		fs.copyFileSync(FIXTURE_PATH, r2pm);
-		fs.copyFileSync(FIXTURE_PATH, r2mcp);
-		fs.chmodSync(r2, 0o755);
-		fs.chmodSync(r2pm, 0o755);
-		fs.chmodSync(r2mcp, 0o755);
+		if (process.platform === "win32") {
+			const cmdBody = `@echo off\r\n"${process.execPath}" "${FIXTURE_PATH}" %*\r\n`;
+			fs.writeFileSync(r2, cmdBody);
+			fs.writeFileSync(r2pm, cmdBody);
+			fs.writeFileSync(r2mcp, cmdBody);
+		} else {
+			fs.copyFileSync(FIXTURE_PATH, r2);
+			fs.copyFileSync(FIXTURE_PATH, r2pm);
+			fs.copyFileSync(FIXTURE_PATH, r2mcp);
+			fs.chmodSync(r2, 0o755);
+			fs.chmodSync(r2pm, 0o755);
+			fs.chmodSync(r2mcp, 0o755);
+		}
 		process.env.PATH = `${binDir}${path.delimiter}${origPath}`;
 	}
 

@@ -1,7 +1,7 @@
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { getProjectDir, prompt } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
 import evidenceDescription from "../prompts/tools/evidence.md" with { type: "text" };

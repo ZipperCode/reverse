@@ -2,7 +2,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { getAgentDir } from "@reverse/utils";
 import { resolveProtectionTool } from "../extensibility/protection-toolchain";
 import { stageRunnerScript } from "../eval/runner-cache";

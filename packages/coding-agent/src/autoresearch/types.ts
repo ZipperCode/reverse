@@ -1,8 +1,8 @@
-import type { ASIData, NumericMetricMap, ExperimentState } from "@reverse/tui/tools/autoresearch";
+import type { ASIData, NumericMetricMap, ExperimentState } from "./tool-details";
 import type { AgentToolResult } from "@reverse/agent";
 import type { ExtensionAPI, ExtensionContext } from "../extensibility/extensions";
 import type { SessionEntry } from "../session/session-entries";
-import type { DashboardController } from "@reverse/tui/apps/autoresearch-dashboard";
+import type { DashboardController } from "./dashboard";
 
 export interface PendingRunSummary {
 	command: string;

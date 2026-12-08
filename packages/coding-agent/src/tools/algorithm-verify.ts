@@ -6,7 +6,7 @@ import type { ReadableStreamDefaultReader } from "node:stream/web";
 import type { ChildProcess } from "@reverse/utils";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { ptree } from "@reverse/utils";
 import {
 	assertRealPathWithin,

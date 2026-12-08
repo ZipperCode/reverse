@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import windowsObserveDescription from "../prompts/tools/windows-observe.md" with { type: "text" };
 import { resolveReadPath, specialFileKind } from "./path-utils";
 import type { ToolSession } from "./index";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 
 /** Maximum capture file size allowed for offline analysis (128 MiB). */
@@ -1057,7 +1057,7 @@ export class WindowsObserveTool implements AgentTool<typeof windowsObserveSchema
 	): Promise<AgentToolResult<WindowsObserveDetails>> {
 		throwIfAborted(signal);
 		const options = validateParams(params);
-		const resolved = resolveReadPath(options.path, this.session.cwd);
+		const resolved = await resolveReadPath(options.path, this.session.cwd);
 
 		let stat;
 		try {

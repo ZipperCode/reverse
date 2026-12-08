@@ -1,24 +1,22 @@
 import { describe, expect, it } from "bun:test";
 import { streamSimple } from "@reverse/ai/stream";
 import type { Context, FetchImpl } from "@reverse/ai/types";
-import { buildModel } from "@reverse/catalog/build";
 import { Effort } from "@reverse/catalog/effort";
 import { requestBodyText } from "@reverse/ai/utils/request-body";
+import { modelFixture, userContext } from "./helpers/uai9";
 
-const context: Context = { messages: [{ role: "user", content: "hi", timestamp: 1 }] };
+const context: Context = userContext("hi", 1);
 
 /** Streams one Gemini API request and returns the `thinkingConfig` it sent. */
 async function sentThinkingConfig(id: string, reasoning: Effort | undefined): Promise<unknown> {
 	// No explicit `thinking`: the dial must come from the KDL rules, as for discovered rows.
-	const model = buildModel({
+	const model = modelFixture({
 		id,
-		name: id,
 		api: "google-generative-ai",
 		provider: "google",
 		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 		reasoning: true,
 		input: ["text", "image"],
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: 262_144,
 		maxTokens: 32_768,
 	});

@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, ToolApprovalDecision } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { prompt, getProjectDir } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
 import reverseWorkspaceDescription from "../prompts/tools/reverse-workspace.md" with { type: "text" };
@@ -42,7 +42,9 @@ const reverseWorkspaceSchema = type({
 	),
 	"id?": type("string").describe("Alias for workflow_id"),
 	"workspace_path?": type("string").describe("Target workspace directory (defaults to '.reverse' in project root)"),
-	"output_dir?": type("string").describe("Optional custom blueprint export directory relative to project root (for blueprint)"),
+	"output_dir?": type("string").describe(
+		"Optional custom blueprint export directory relative to project root (for blueprint)",
+	),
 	"format_type?": type.enumerated("markdown", "json").describe("Report format: 'markdown' (default) or 'json'"),
 	"clean_dumps_only?": type("boolean").describe(
 		"When cleaning, remove only dumps while keeping scripts (default false: cleans dumps and scripts)",
@@ -73,9 +75,7 @@ const reverseWorkspaceSchema = type({
 	"exit_code?": type("number.integer").describe(
 		"Process exit code for experiment run (required for record; 0 = succeeded)",
 	),
-	"summary?": type("string").describe(
-		"实验结果或失败原因摘要（record 必填）。已终结 run 禁止改写摘要。",
-	),
+	"summary?": type("string").describe("实验结果或失败原因摘要（record 必填）。已终结 run 禁止改写摘要。"),
 	"evidence_ids?": type("string[]").describe("Existing evidence ledger IDs associated with this experiment run"),
 	"query?": type("string").describe(
 		"Case-insensitive substring query across purpose, summary, command, and script paths for recall",

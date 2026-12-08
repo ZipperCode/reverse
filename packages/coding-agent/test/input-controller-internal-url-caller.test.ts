@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { KeybindingsManager } from "@reverse/tui/app-keybindings";
+import { KeybindingsManager } from "@reverse/coding-agent/config/keybindings/keybindings";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { InternalUrlRouter } from "@reverse/coding-agent/internal-urls/router";
 import { InputController } from "@reverse/coding-agent/modes/controllers/input-controller";
@@ -16,7 +16,6 @@ function registerSession(id: string, kind: "main" | "sub", backend: "local" | "o
 			getSessionId: () => id,
 			getSessionFile: () => undefined,
 			getArtifactsDir: () => null,
-			getSeanceSourceArtifactsDir: () => null,
 		},
 		settings: Settings.isolated({ "memory.backend": backend }),
 	} as unknown as AgentSession;

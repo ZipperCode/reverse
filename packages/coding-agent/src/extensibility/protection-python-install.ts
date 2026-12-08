@@ -20,7 +20,7 @@ import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { $which, getAgentDir, WhichCachePolicy } from "@reverse/utils";
-import { extractArchive } from "@reverse/utils/ar";
+import type * as Archive from "@reverse/utils/ar";
 import type { SkillRequirementWhich } from "./skill-requirements";
 import type { SkillToolPlatform } from "./skill-tool-catalog";
 import { runSubprocess } from "./triton-source-install";
@@ -879,6 +879,7 @@ export async function installMsynth(
 					fetch: options.fetch,
 					onLog: log,
 				});
+				const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 				await extractArchive(msynthTarPath, targetDir);
 				const extractedSubdirs = await fsPromises.readdir(targetDir);
 				const msynthArchiveDir = extractedSubdirs.find(d => d.startsWith("msynth-"));
@@ -1259,6 +1260,7 @@ export async function installTritondse(
 					fetch: options.fetch,
 					onLog: log,
 				});
+				const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 				await extractArchive(bottleTarPath, targetDir);
 				const extractedSubdirs = await fsPromises.readdir(targetDir);
 				const extractedLibmagic = extractedSubdirs.find(d => d.startsWith("libmagic"));
@@ -1322,6 +1324,7 @@ export async function installTritondse(
 					fetch: options.fetch,
 					onLog: log,
 				});
+				const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 				await extractArchive(tritondseTarPath, targetDir);
 				const extractedSubdirs = await fsPromises.readdir(targetDir);
 				const tritondseArchiveDir = extractedSubdirs.find(d => d.startsWith("tritondse-"));

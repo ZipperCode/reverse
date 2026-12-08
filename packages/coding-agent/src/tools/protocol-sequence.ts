@@ -1,6 +1,6 @@
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { hashBuffer } from "../reverse-workspace";
 import { readRegularFileBoundedNoFollow, writePrivateRunArtifactFile } from "./network-import";
 import type { ToolSession } from "./index";
@@ -481,7 +481,7 @@ export class ProtocolSequenceTool implements AgentTool<typeof protocolSequenceSc
 			if (!params.chunks_path.trim() || /^[a-z][a-z0-9+.-]*:/i.test(params.chunks_path))
 				throw new ToolError("chunks_path must be a local JSON file");
 			const bytes = await readRegularFileBoundedNoFollow(
-				resolveReadPath(params.chunks_path, this.session.cwd),
+				await resolveReadPath(params.chunks_path, this.session.cwd),
 				4 * MAX_INPUT_BYTES,
 				"ordered chunks",
 			);

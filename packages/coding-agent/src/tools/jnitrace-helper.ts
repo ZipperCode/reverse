@@ -7,7 +7,7 @@
  * module scanning, and normalized universal event output.
  */
 
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { ALL_JNI_APIS, JNITRACE_ENGINE_BUNDLE, JNITRACE_ENGINE_PIN } from "./jnitrace-engine-asset";
 
 export { ALL_JNI_APIS };

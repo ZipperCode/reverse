@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { openArchive, type ArchiveReader } from "@reverse/utils/ar";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { hashFile } from "../reverse-workspace/atomic";
 import type {
 	BuildArtifactRecord,

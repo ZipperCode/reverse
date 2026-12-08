@@ -1,106 +1,38 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "bun:test";
-import * as nodeFs from "node:fs";
+import { describe, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
-import { clearCache as clearFsCache } from "@reverse/coding-agent/capability/fs";
 import { type Hook, hookCapability } from "@reverse/coding-agent/capability/hook";
-import { resetSettingsForTest, Settings } from "@reverse/coding-agent/config/settings";
-import { initializeWithSettings, loadCapability } from "@reverse/coding-agent/discovery";
-import { __resetDirsFromEnvForTests, CONFIG_DIR_NAME, removeWithRetries, setAgentDir } from "@reverse/utils";
-import { restoreEnvValue } from "../helpers/settings-test-state";
+import { loadCapability } from "@reverse/coding-agent/discovery";
+import { SYMLINKS_USABLE } from "../helpers/symlink-support";
+import { useDiscoveryDirs, writeFile } from "../helpers/tcodingagen30-discovery-builtin";
 
 const HOOK_SOURCE = `export default function(pi) {
 	pi.on("tool_call", async () => ({ block: true, reason: "blocked by hook" }));
 }`;
 
-/**
- * Creating a symlink needs Developer Mode or elevation on Windows and is simply absent on
- * some images, so the link test is gated on whether this host can make one at all.
- *
- * Probed at module scope, not in `beforeEach`: `skipIf` reads its condition when the test
- * is registered, which happens before any hook runs, so a probe assigned in `beforeEach`
- * would leave the flag undefined and skip the test on every host.
- */
-const probeSymlinks = (): boolean => {
-	const dir = nodeFs.mkdtempSync(path.join(os.tmpdir(), "reverse-symlink-probe-"));
-	try {
-		const target = path.join(dir, "target.ts");
-		nodeFs.writeFileSync(target, HOOK_SOURCE);
-		nodeFs.symlinkSync(target, path.join(dir, "link.ts"), "file");
-		return true;
-	} catch {
-		return false;
-	} finally {
-		nodeFs.rmSync(dir, { recursive: true, force: true });
-	}
-};
-
-const SYMLINKS_USABLE = probeSymlinks();
-
 describe("native hook discovery", () => {
-	let root: string;
-	let project: string;
-	let projectPre: string;
-	let sharedHooks: string;
-	let originalHome: string | undefined;
-	let originalAgentDirEnv: string | undefined;
-	let originalReverseProfileEnv: string | undefined;
+	const dirs = useDiscoveryDirs("reverse-builtin-hooks-");
+	const hooksDir = () => path.join(dirs.project, ".reverse", "hooks", "pre");
 
-	beforeEach(async () => {
-		resetSettingsForTest();
-		clearFsCache();
-		originalHome = process.env.HOME;
-		originalAgentDirEnv = process.env.REVERSE_CODING_AGENT_DIR;
-		originalReverseProfileEnv = process.env.REVERSE_PROFILE;
-		root = await fs.mkdtemp(path.join(os.tmpdir(), "reverse-builtin-hooks-"));
-		const home = path.join(root, "home");
-		project = path.join(root, "project");
-		projectPre = path.join(project, CONFIG_DIR_NAME, "hooks", "pre");
-		sharedHooks = path.join(root, "shared-hooks");
-		process.env.HOME = home;
-		vi.spyOn(os, "homedir").mockReturnValue(home);
-		setAgentDir(path.join(home, CONFIG_DIR_NAME, "agent"));
-		await Promise.all([
-			fs.mkdir(projectPre, { recursive: true }),
-			fs.mkdir(path.join(home, CONFIG_DIR_NAME, "agent", "hooks", "pre"), { recursive: true }),
-			fs.mkdir(sharedHooks, { recursive: true }),
-			fs.mkdir(path.join(project, ".git"), { recursive: true }),
-		]);
-		initializeWithSettings(await Settings.init({ inMemory: true, cwd: project }));
-	});
-
-	afterEach(async () => {
-		resetSettingsForTest();
-		clearFsCache();
-		vi.restoreAllMocks();
-		restoreEnvValue("HOME", originalHome);
-		restoreEnvValue("REVERSE_PROFILE", originalReverseProfileEnv);
-		restoreEnvValue("REVERSE_CODING_AGENT_DIR", originalAgentDirEnv);
-		__resetDirsFromEnvForTests();
-		await removeWithRetries(root);
-	});
+	async function discoveredHookPaths(): Promise<string[]> {
+		const result = await loadCapability<Hook>(hookCapability.id, { cwd: dirs.project, providers: ["native"] });
+		return result.items.map(hook => hook.path);
+	}
 
 	test("discovers a hook written as a plain file", async () => {
-		const hookPath = path.join(projectPre, "plain-hook.ts");
-		await fs.writeFile(hookPath, HOOK_SOURCE);
-
-		const result = await loadCapability<Hook>(hookCapability.id, { cwd: project, providers: ["native"] });
-
-		expect(result.items.map(hook => hook.path)).toContain(hookPath);
+		const hookPath = path.join(hooksDir(), "plain-hook.ts");
+		writeFile(hookPath, HOOK_SOURCE);
+		expect(await discoveredHookPaths()).toContain(hookPath);
 	});
 
-	// Linking a shared hook into the hooks dir is the install method this covers. Without
-	// the fix `readdir(withFileTypes)` reports the entry as a link rather than a file and
-	// `loadHooks` drops it with no item and no warning, so the link is absent here.
+	// Linking a shared hook into the hooks dir is a supported install method: `readdir(withFileTypes)`
+	// reports the entry as a link rather than a file, and `loadHooks` used to drop it silently.
 	test.skipIf(!SYMLINKS_USABLE)("discovers a hook linked into the hooks dir", async () => {
-		const shared = path.join(sharedHooks, "shared-hook.ts");
-		await fs.writeFile(shared, HOOK_SOURCE);
-		const linkPath = path.join(projectPre, "linked-hook.ts");
+		const shared = path.join(dirs.root, "shared-hooks", "shared-hook.ts");
+		const linkPath = path.join(hooksDir(), "linked-hook.ts");
+		writeFile(shared, HOOK_SOURCE);
+		await fs.mkdir(hooksDir(), { recursive: true });
 		await fs.symlink(shared, linkPath, "file");
-
-		const result = await loadCapability<Hook>(hookCapability.id, { cwd: project, providers: ["native"] });
-
-		expect(result.items.map(hook => hook.path)).toContain(linkPath);
+		expect(await discoveredHookPaths()).toContain(linkPath);
 	});
 });

@@ -1,4 +1,17 @@
+import type { Usage } from "@reverse/ai";
 import type { SessionManager } from "./session-manager";
+
+/** Zero usage for imported assistant messages: foreign transcripts do not record token accounting REVERSE can trust. */
+export function emptyForeignUsage(): Usage {
+	return {
+		input: 0,
+		output: 0,
+		cacheRead: 0,
+		cacheWrite: 0,
+		totalTokens: 0,
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+	};
+}
 
 /** External coding-agent session source supported by REVERSE imports. */
 export type ForeignSessionSource = "claude" | "codex";

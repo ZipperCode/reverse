@@ -1,29 +1,17 @@
 import * as fs from "node:fs/promises";
-import { disambiguateDisplayLabels, replaceTabs, shortenPath } from "@reverse/tui/render/render-utils";
-import { formatBytes, sanitizeText } from "@reverse/utils";
+import { disambiguateDisplayLabels, shortenPath } from "../utils/render-utils";
+import { replaceTabs } from "../utils/text-width";
+import { errorMessage, formatBytes, sanitizeText } from "@reverse/utils";
 import { InternalUrlRouter, type LocalFileEntry, type LocalProtocolOptions, listLocalFiles } from "../internal-urls";
-import type { SessionManager } from "../session/session-manager";
 import { getEditorCommand, openEditorOnPath } from "../utils/external-editor";
+import { sessionLocalProtocolOptions } from "../internal-urls/context";
 import type { InteractiveModeContext } from "./types";
 
 const PICKER_TITLE = "Open local:// file in external editor";
 
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
-}
-
 /** Error text safe for the UI: strips ANSI/C0 bytes and tabs, shortens home paths. */
 function showErrorMessage(error: unknown): string {
 	return shortenPath(replaceTabs(sanitizeText(errorMessage(error))));
-}
-
-export function sessionLocalProtocolOptions(
-	sessionManager: Pick<SessionManager, "getArtifactsDir" | "getSessionId">,
-): LocalProtocolOptions {
-	return {
-		getArtifactsDir: () => sessionManager.getArtifactsDir(),
-		getSessionId: () => sessionManager.getSessionId(),
-	};
 }
 
 /** Encode a filesystem name as `local://` path segments. `/` stays a separator; `%`, `#`, `?` are encoded once. */
@@ -107,6 +95,10 @@ async function pickLocalFile(
 
 /** `/local [target]` and the `app.local.open` key: picker when target is blank, else open target directly. */
 export async function openLocalFileInEditor(ctx: InteractiveModeContext, target?: string): Promise<void> {
+	if (ctx.collabGuest) {
+		ctx.showStatus("/local is host-only during a collab session");
+		return;
+	}
 	const editorCmd = getEditorCommand();
 	if (!editorCmd) {
 		ctx.showWarning("No editor configured. Set $VISUAL or $EDITOR environment variable.");
@@ -137,14 +129,10 @@ export async function openLocalFileInEditor(ctx: InteractiveModeContext, target?
 
 	let exitCode: number;
 	try {
-		ctx.ui.stop();
-		exitCode = await openEditorOnPath(editorCmd, chosen.path);
+		exitCode = await ctx.suspend(() => openEditorOnPath(editorCmd, chosen.path));
 	} catch (error) {
 		ctx.showWarning(`Failed to open external editor: ${showErrorMessage(error)}`);
 		return;
-	} finally {
-		ctx.ui.start();
-		ctx.ui.requestRender();
 	}
 
 	if (exitCode !== 0) {

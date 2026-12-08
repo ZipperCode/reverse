@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { isRecord } from "@reverse/utils";
 import { redactEvidenceText, type EvidenceAssuranceLevel } from "../evidence/contracts";
 import {
@@ -1017,7 +1017,7 @@ export async function executeNetworkReplay(params: ExecuteNetworkReplayParams): 
 		let fileVariants: ReplayVariantInput[] | undefined;
 
 		if (hasRequestFile) {
-			const resolvedPath = resolveReadPath(params.requestFile!, resolvedProjectDir);
+			const resolvedPath = await resolveReadPath(params.requestFile!, resolvedProjectDir);
 			const fileBuf = await readProtectedBuffer(resolvedPath, LEGACY_MAX_FILE_BYTES, "request_file");
 			let parsed: unknown;
 			try {
@@ -1141,7 +1141,7 @@ export async function executeNetworkReplay(params: ExecuteNetworkReplayParams): 
 			// 以原始 Buffer 读取 body_file（修复 UTF-8 转换破坏二进制字节的问题）
 			let resolvedBody: Buffer | undefined;
 			if (bodyFile) {
-				const resolvedBodyPath = resolveReadPath(bodyFile, resolvedProjectDir);
+				const resolvedBodyPath = await resolveReadPath(bodyFile, resolvedProjectDir);
 				resolvedBody = await readProtectedBuffer(resolvedBodyPath, LEGACY_MAX_FILE_BYTES, `${label} body_file`);
 			} else if (rawBody !== undefined) {
 				const buf = Buffer.from(rawBody, "utf8");

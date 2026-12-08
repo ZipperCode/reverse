@@ -12,23 +12,18 @@
  * reports the tree key of that folder — which no plain folder grant matches,
  * because recursing below subfolders is more than one level of the folder.
  */
-import { isReadableUrlPath } from "@reverse/tui/tools/read";
+import { isReadableUrlPath } from "./details/read";
 import { parseArchivePathCandidates } from "@reverse/utils/ar";
 import * as fs from "node:fs";
 import { InternalUrlRouter } from "../internal-urls/router";
 import { approvalDirectoryKey } from "./approval-cache";
 import { approvalTargetKey, approvalTreeSearchKey, isApprovalPublicUrl } from "./approval-targets";
-import { normalizePathLikeInput, resolveReadPath, resolveToCwd } from "./path-utils";
+import { normalizePathLikeInput, resolveToCwd } from "./path-utils";
 
 /** List delimiters the execution-side path parser splits a root on. */
 export const APPROVAL_ROOT_DELIMITERS = /[;,\s]+/;
 
-/**
- * Roots to key for one raw entry: the entry itself plus its list parts. Execution fans `a;b`, `a,b`
- * and whitespace lists out, so a key minted only from the unsplit string would miss every path the
- * search really walks — and a search that reports no keys is auto-allowed. Parts that do not resolve
- * are dropped below, so naming them here can only add keys that really exist.
- */
+/** Roots to key for one raw entry: itself plus the list parts execution fans `a;b`, `a,b`, `a b` out to. */
 export function approvalRootCandidates(rawRoot: string): string[] {
 	const parts = rawRoot.split(APPROVAL_ROOT_DELIMITERS).filter(part => part.length > 0);
 	return parts.length <= 1 ? [rawRoot] : [rawRoot, ...parts];
@@ -58,8 +53,6 @@ export function searchApprovalCacheTargets(
 	skipCandidate?: (candidate: string, wholeList: boolean) => boolean,
 ): readonly string[] | undefined {
 	const keys = new Set<string>();
-	// Both tools search `.` when no path argument was supplied, so the fallback
-	// root below is the folder the call really runs in.
 	for (const rawRoot of roots.length > 0 ? roots : ["."]) {
 		const root = normalizePathLikeInput(rawRoot);
 		if (root.length === 0) continue;
@@ -67,37 +60,21 @@ export function searchApprovalCacheTargets(
 		for (const [index, candidate] of candidates.entries()) {
 			// A caller's own list syntax (grep's `!glob` exclusions) names parts that search nothing.
 			if (skipCandidate?.(candidate, candidates.length > 1 && index === 0)) continue;
-			const base = normalizePathLikeInput(splitBase(candidate));
-			const key = searchRootApprovalKey(base, cwd, isRecursive(candidate));
+			const key = searchRootApprovalKey(normalizePathLikeInput(splitBase(candidate)), cwd, isRecursive(candidate));
 			if (key !== undefined) keys.add(key);
 		}
 	}
 	return keys.size > 0 ? [...keys] : undefined;
 }
 
-/**
- * One cache key for a resolution-ready search root: a file reports the file key
- * a `read` of it would mint, a folder reports the folder key a folder grant
- * covers, a folder walked recursively reports its tree key, and a registered
- * internal URL keeps its normalized form. `undefined` for anything else — a
- * public web URL, or a root that does not resolve or does not exist.
- */
 function searchRootApprovalKey(root: string, cwd: string, recursive: boolean): string | undefined {
 	if (root.length === 0) return undefined;
-	if (isReadableUrlPath(root)) {
-		// A public page is ungated like a public read; a private host is gated like a file.
-		return isApprovalPublicUrl(root) ? undefined : approvalTargetKey(cwd, root);
-	}
+	// A public page is ungated like a public read; a private host is gated like a file.
+	if (isReadableUrlPath(root)) return isApprovalPublicUrl(root) ? undefined : approvalTargetKey(cwd, root);
 	const router = InternalUrlRouter.instance();
 	if (router.canHandle(router.normalize(root))) return approvalTargetKey(cwd, root);
-	let absolute: string;
 	try {
-		absolute = resolveToCwd(root, cwd);
-	} catch {
-		// resolveToCwd rejects unknown URL schemes; there is no filesystem target to key.
-		return undefined;
-	}
-	try {
+		const absolute = resolveToCwd(root, cwd);
 		if (!fs.statSync(absolute).isDirectory()) return approvalTargetKey(cwd, root);
 		const directoryKey = approvalDirectoryKey(absolute);
 		return recursive ? approvalTreeSearchKey(directoryKey) : directoryKey;
@@ -108,7 +85,7 @@ function searchRootApprovalKey(root: string, cwd: string, recursive: boolean): s
 		);
 		if (member) {
 			try {
-				const archivePath = resolveReadPath(member.archivePath, cwd);
+				const archivePath = resolveToCwd(member.archivePath, cwd);
 				if (fs.statSync(archivePath).isFile()) return approvalTargetKey(cwd, archivePath);
 			} catch {
 				// Missing or unreadable archives cannot be searched.

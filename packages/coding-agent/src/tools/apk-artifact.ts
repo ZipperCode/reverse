@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import apkArtifactDescription from "../prompts/tools/apk-artifact.md" with { type: "text" };
 import apkArtifactWorkerPy from "./apk-artifact/worker.py" with { type: "text" };
@@ -524,7 +524,7 @@ function parseReplaceFilesMap(raw: unknown, cwd: string): Record<string, string>
 					`Duplicate replacement entry '${normKey}' declared in replace_files map (normalized from '${k}')`,
 				);
 			}
-			map[normKey] = resolveReadPath(v.trim(), cwd);
+			map[normKey] = resolveToCwd(v.trim(), cwd);
 		}
 	}
 	return map;
@@ -553,7 +553,7 @@ export function parsePackageSet(raw: unknown, cwd: string): NormalizedPackageSet
 	if (typeof baseRaw !== "string" || !baseRaw.trim()) {
 		throw new ToolError("Package set must declare a non-empty 'base' APK path string");
 	}
-	const resolvedBase = resolveReadPath(baseRaw.trim(), cwd);
+	const resolvedBase = resolveToCwd(baseRaw.trim(), cwd);
 
 	const splits: Record<string, string> = {};
 	const splitsRaw = rec.splits;
@@ -574,7 +574,7 @@ export function parsePackageSet(raw: unknown, cwd: string): NormalizedPackageSet
 			if (sName in splits) {
 				throw new ToolError(`Duplicate split member '${sName}' declared in package_set`);
 			}
-			splits[sName] = resolveReadPath(v.trim(), cwd);
+			splits[sName] = resolveToCwd(v.trim(), cwd);
 		}
 	}
 
@@ -650,7 +650,7 @@ export function parsePerMemberReplacements(
 						`Duplicate replacement entry '${normKey}' declared in dex_files for member '${member}'`,
 					);
 				}
-				dexFiles[normKey] = resolveReadPath(v.trim(), cwd);
+				dexFiles[normKey] = resolveToCwd(v.trim(), cwd);
 			}
 		}
 
@@ -659,7 +659,7 @@ export function parsePerMemberReplacements(
 			if (typeof declRec.dex_path !== "string" || !declRec.dex_path.trim()) {
 				throw new ToolError(`Invalid dex_path for member '${member}': must be a non-empty string`);
 			}
-			dexPath = resolveReadPath(declRec.dex_path.trim(), cwd);
+			dexPath = resolveToCwd(declRec.dex_path.trim(), cwd);
 		}
 
 		if (dexPath && "classes.dex" in dexFiles) {
@@ -785,8 +785,8 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 			throw new ToolError("Action 'diff' requires both 'original_path' (or path) and 'modified_path'");
 		}
 
-		const resolvedA = resolveReadPath(rawA, this.session.cwd);
-		const resolvedB = resolveReadPath(rawB, this.session.cwd);
+		const resolvedA = await resolveReadPath(rawA, this.session.cwd);
+		const resolvedB = await resolveReadPath(rawB, this.session.cwd);
 
 		try {
 			await fs.stat(resolvedA);
@@ -913,7 +913,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 			throw new ToolError("Action 'repack' requires parameter 'output_path'");
 		}
 
-		const resolvedIn = resolveReadPath(rawIn, this.session.cwd);
+		const resolvedIn = await resolveReadPath(rawIn, this.session.cwd);
 		const resolvedOut = resolveToCwd(rawOut, this.session.cwd);
 
 		try {
@@ -966,7 +966,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 						`Duplicate replacement entry '${normKey}' declared in dex_files map (normalized from '${k}')`,
 					);
 				}
-				dexFilesMap[normKey] = resolveReadPath(v.trim(), this.session.cwd);
+				dexFilesMap[normKey] = await resolveReadPath(v.trim(), this.session.cwd);
 			}
 		}
 		if (params.dex_path) {
@@ -975,7 +975,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 					"Conflicting DEX replacement: both 'dex_path' and 'dex_files[\"classes.dex\"]' were provided",
 				);
 			}
-			dexFilesMap["classes.dex"] = resolveReadPath(params.dex_path, this.session.cwd);
+			dexFilesMap["classes.dex"] = await resolveReadPath(params.dex_path, this.session.cwd);
 		}
 		const replaceFilesMap = parseReplaceFilesMap(params.replace_files, this.session.cwd);
 
@@ -1022,26 +1022,26 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 						page_align_so: params.page_align_so ?? true,
 						sign: params.sign ?? false,
 						keystore_path: params.keystore_path
-							? resolveReadPath(params.keystore_path, this.session.cwd)
+							? await resolveReadPath(params.keystore_path, this.session.cwd)
 							: undefined,
 						key_alias: params.key_alias,
 						ks_pass_env: params.ks_pass_env,
 						ks_pass_file: params.ks_pass_file
-							? resolveReadPath(params.ks_pass_file, this.session.cwd)
+							? await resolveReadPath(params.ks_pass_file, this.session.cwd)
 							: undefined,
 						key_pass_env: params.key_pass_env,
 						key_pass_file: params.key_pass_file
-							? resolveReadPath(params.key_pass_file, this.session.cwd)
+							? await resolveReadPath(params.key_pass_file, this.session.cwd)
 							: undefined,
 						min_sdk_version: params.min_sdk_version,
 						max_sdk_version: params.max_sdk_version,
 						apksigner_path: params.apksigner_path
-							? resolveReadPath(params.apksigner_path, this.session.cwd)
+							? await resolveReadPath(params.apksigner_path, this.session.cwd)
 							: undefined,
 						zipalign_path: params.zipalign_path
-							? resolveReadPath(params.zipalign_path, this.session.cwd)
+							? await resolveReadPath(params.zipalign_path, this.session.cwd)
 							: undefined,
-						java_path: params.java_path ? resolveReadPath(params.java_path, this.session.cwd) : undefined,
+						java_path: params.java_path ? await resolveReadPath(params.java_path, this.session.cwd) : undefined,
 					},
 				},
 				signal,
@@ -1283,7 +1283,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 			);
 		}
 
-		const resolvedIn = resolveReadPath(rawIn, this.session.cwd);
+		const resolvedIn = await resolveReadPath(rawIn, this.session.cwd);
 		const resolvedOut = resolveToCwd(rawOut, this.session.cwd);
 
 		try {
@@ -1306,9 +1306,11 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 			);
 		}
 
-		const resolvedKs = resolveReadPath(params.keystore_path, this.session.cwd);
-		const resolvedPf = params.ks_pass_file ? resolveReadPath(params.ks_pass_file, this.session.cwd) : undefined;
-		const resolvedKeyPf = params.key_pass_file ? resolveReadPath(params.key_pass_file, this.session.cwd) : undefined;
+		const resolvedKs = await resolveReadPath(params.keystore_path, this.session.cwd);
+		const resolvedPf = params.ks_pass_file ? await resolveReadPath(params.ks_pass_file, this.session.cwd) : undefined;
+		const resolvedKeyPf = params.key_pass_file
+			? await resolveReadPath(params.key_pass_file, this.session.cwd)
+			: undefined;
 
 		// Strict no-overwrite rule
 		const existingSignOut = await fs.stat(resolvedOut).catch(() => null);
@@ -1359,12 +1361,12 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 						min_sdk_version: params.min_sdk_version,
 						max_sdk_version: params.max_sdk_version,
 						apksigner_path: params.apksigner_path
-							? resolveReadPath(params.apksigner_path, this.session.cwd)
+							? await resolveReadPath(params.apksigner_path, this.session.cwd)
 							: undefined,
 						zipalign_path: params.zipalign_path
-							? resolveReadPath(params.zipalign_path, this.session.cwd)
+							? await resolveReadPath(params.zipalign_path, this.session.cwd)
 							: undefined,
-						java_path: params.java_path ? resolveReadPath(params.java_path, this.session.cwd) : undefined,
+						java_path: params.java_path ? await resolveReadPath(params.java_path, this.session.cwd) : undefined,
 						page_align_so: params.page_align_so ?? true,
 					},
 				},
@@ -1561,7 +1563,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 			throw new ToolError("Action 'verify' requires parameter 'path' (target APK)");
 		}
 
-		const resolvedIn = resolveReadPath(rawIn, this.session.cwd);
+		const resolvedIn = await resolveReadPath(rawIn, this.session.cwd);
 		try {
 			await fs.stat(resolvedIn);
 		} catch (err) {
@@ -1581,12 +1583,12 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 					min_sdk_version: params.min_sdk_version ?? 21,
 					max_sdk_version: params.max_sdk_version ?? 34,
 					apksigner_path: params.apksigner_path
-						? resolveReadPath(params.apksigner_path, this.session.cwd)
+						? await resolveReadPath(params.apksigner_path, this.session.cwd)
 						: undefined,
 					zipalign_path: params.zipalign_path
-						? resolveReadPath(params.zipalign_path, this.session.cwd)
+						? await resolveReadPath(params.zipalign_path, this.session.cwd)
 						: undefined,
-					java_path: params.java_path ? resolveReadPath(params.java_path, this.session.cwd) : undefined,
+					java_path: params.java_path ? await resolveReadPath(params.java_path, this.session.cwd) : undefined,
 					page_align_so: params.page_align_so ?? true,
 				},
 			},
@@ -1718,7 +1720,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 				"Action 'install_verify' requires explicit parameter 'serial' (selecting an implicit device is not permitted)",
 			);
 		}
-		const resolvedIn = resolveReadPath(rawIn, this.session.cwd);
+		const resolvedIn = await resolveReadPath(rawIn, this.session.cwd);
 		try {
 			await fs.stat(resolvedIn);
 		} catch (err) {
@@ -2044,7 +2046,7 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 						output_package_dir: stagedPackageDir,
 						per_member_replacements: perMember,
 						dex_files: params.dex_files,
-						dex_path: params.dex_path ? resolveReadPath(params.dex_path, this.session.cwd) : undefined,
+						dex_path: params.dex_path ? await resolveReadPath(params.dex_path, this.session.cwd) : undefined,
 						replace_files: params.replace_files
 							? parseReplaceFilesMap(params.replace_files, this.session.cwd)
 							: undefined,
@@ -2052,26 +2054,26 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 						page_align_so: params.page_align_so ?? true,
 						sign: params.sign ?? false,
 						keystore_path: params.keystore_path
-							? resolveReadPath(params.keystore_path, this.session.cwd)
+							? await resolveReadPath(params.keystore_path, this.session.cwd)
 							: undefined,
 						key_alias: params.key_alias,
 						ks_pass_env: params.ks_pass_env,
 						ks_pass_file: params.ks_pass_file
-							? resolveReadPath(params.ks_pass_file, this.session.cwd)
+							? await resolveReadPath(params.ks_pass_file, this.session.cwd)
 							: undefined,
 						key_pass_env: params.key_pass_env,
 						key_pass_file: params.key_pass_file
-							? resolveReadPath(params.key_pass_file, this.session.cwd)
+							? await resolveReadPath(params.key_pass_file, this.session.cwd)
 							: undefined,
 						min_sdk_version: params.min_sdk_version,
 						max_sdk_version: params.max_sdk_version,
 						apksigner_path: params.apksigner_path
-							? resolveReadPath(params.apksigner_path, this.session.cwd)
+							? await resolveReadPath(params.apksigner_path, this.session.cwd)
 							: undefined,
 						zipalign_path: params.zipalign_path
-							? resolveReadPath(params.zipalign_path, this.session.cwd)
+							? await resolveReadPath(params.zipalign_path, this.session.cwd)
 							: undefined,
-						java_path: params.java_path ? resolveReadPath(params.java_path, this.session.cwd) : undefined,
+						java_path: params.java_path ? await resolveReadPath(params.java_path, this.session.cwd) : undefined,
 					},
 				},
 				signal,
@@ -2453,25 +2455,25 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 							splits: packageSet.splits,
 						},
 						output_package_dir: stagedPackageDir,
-						keystore_path: resolveReadPath(params.keystore_path, this.session.cwd),
+						keystore_path: await resolveReadPath(params.keystore_path, this.session.cwd),
 						key_alias: params.key_alias,
 						ks_pass_env: params.ks_pass_env,
 						ks_pass_file: params.ks_pass_file
-							? resolveReadPath(params.ks_pass_file, this.session.cwd)
+							? await resolveReadPath(params.ks_pass_file, this.session.cwd)
 							: undefined,
 						key_pass_env: params.key_pass_env,
 						key_pass_file: params.key_pass_file
-							? resolveReadPath(params.key_pass_file, this.session.cwd)
+							? await resolveReadPath(params.key_pass_file, this.session.cwd)
 							: undefined,
 						min_sdk_version: params.min_sdk_version,
 						max_sdk_version: params.max_sdk_version,
 						apksigner_path: params.apksigner_path
-							? resolveReadPath(params.apksigner_path, this.session.cwd)
+							? await resolveReadPath(params.apksigner_path, this.session.cwd)
 							: undefined,
 						zipalign_path: params.zipalign_path
-							? resolveReadPath(params.zipalign_path, this.session.cwd)
+							? await resolveReadPath(params.zipalign_path, this.session.cwd)
 							: undefined,
-						java_path: params.java_path ? resolveReadPath(params.java_path, this.session.cwd) : undefined,
+						java_path: params.java_path ? await resolveReadPath(params.java_path, this.session.cwd) : undefined,
 						page_align_so: params.page_align_so ?? true,
 					},
 				},
@@ -2816,12 +2818,12 @@ export class ApkArtifactTool implements AgentTool<typeof apkArtifactSchema, ApkA
 					min_sdk_version: params.min_sdk_version ?? 21,
 					max_sdk_version: params.max_sdk_version ?? 34,
 					apksigner_path: params.apksigner_path
-						? resolveReadPath(params.apksigner_path, this.session.cwd)
+						? await resolveReadPath(params.apksigner_path, this.session.cwd)
 						: undefined,
 					zipalign_path: params.zipalign_path
-						? resolveReadPath(params.zipalign_path, this.session.cwd)
+						? await resolveReadPath(params.zipalign_path, this.session.cwd)
 						: undefined,
-					java_path: params.java_path ? resolveReadPath(params.java_path, this.session.cwd) : undefined,
+					java_path: params.java_path ? await resolveReadPath(params.java_path, this.session.cwd) : undefined,
 					page_align_so: params.page_align_so ?? true,
 				},
 			},

@@ -3,13 +3,12 @@ import { stripVTControlCharacters } from "node:util";
 import { closeModelCache } from "@reverse/catalog/model-cache";
 import { resetSettingsForTest, Settings } from "@reverse/coding-agent/config/settings";
 import { __resetDirsFromEnvForTests, setAgentDir, TempDir } from "@reverse/utils";
+import { cfgRetryFallbackChains } from "@reverse/coding-agent/session/settings";
 import { runSearchCommand } from "../../../src/cli/web-search-cli";
 
-import { cfgRetryFallbackChains } from "@reverse/coding-agent/session/settings";
-
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+const originalAgentDir = process.env.REVERSE_CODING_AGENT_DIR;
 const originalReverseProfile = process.env.REVERSE_PROFILE;
-const originalPiProfile = process.env.PI_PROFILE;
+const originalPiProfile = process.env.REVERSE_PROFILE;
 
 let tempAgentDir: TempDir | undefined;
 let originalExitCode: typeof process.exitCode;
@@ -20,25 +19,19 @@ function restoreEnv(key: string, value: string | undefined): void {
 }
 
 function makeFetchMock(): typeof fetch {
+	const html = (body: string) => new Response(body, { status: 200, headers: { "Content-Type": "text/html" } });
 	return Object.assign(
 		async (input: string | Request | URL): Promise<Response> => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-			if (url === "https://www.startpage.com/") {
-				return new Response("<html><body></body></html>", {
-					status: 200,
-					headers: { "Content-Type": "text/html" },
-				});
-			}
+			if (url === "https://www.startpage.com/") return html("<html><body></body></html>");
 			if (url.startsWith("https://www.startpage.com/sp/search")) {
-				return new Response(
+				return html(
 					'<div class="result"><a class="result-link" href="https://startpage.example"><h2>Startpage result</h2></a><p class="description">startpage</p></div>',
-					{ status: 200, headers: { "Content-Type": "text/html" } },
 				);
 			}
 			if (url === "https://html.duckduckgo.com/html/") {
-				return new Response(
+				return html(
 					'<div class="result"><a class="result__a" href="https://duckduckgo.example">DuckDuckGo result</a><a class="result__snippet">duckduckgo</a></div>',
-					{ status: 200, headers: { "Content-Type": "text/html" } },
 				);
 			}
 			return new Response(`unexpected URL: ${url}`, { status: 500 });
@@ -62,9 +55,9 @@ afterEach(async () => {
 	vi.restoreAllMocks();
 	resetSettingsForTest();
 	process.exitCode = originalExitCode;
-	restoreEnv("PI_CODING_AGENT_DIR", originalAgentDir);
+	restoreEnv("REVERSE_CODING_AGENT_DIR", originalAgentDir);
 	restoreEnv("REVERSE_PROFILE", originalReverseProfile);
-	restoreEnv("PI_PROFILE", originalPiProfile);
+	restoreEnv("REVERSE_PROFILE", originalPiProfile);
 	__resetDirsFromEnvForTests();
 	// runSearchCommand opens <agentDir>/models.db; Windows cannot delete an open database.
 	closeModelCache();
@@ -75,38 +68,29 @@ afterEach(async () => {
 });
 
 describe("runSearchCommand model role settings", () => {
-	it("honors modelRoles.web for the implicit request", async () => {
-		vi.spyOn(globalThis, "fetch").mockImplementation(makeFetchMock());
-		let stdout = "";
-		vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
-			stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
-			return true;
-		});
-
-		await runSearchCommand({ query: "role selection smoke test", limit: 1, expanded: false });
-
-		const plain = stripVTControlCharacters(stdout);
-		expect(plain).toContain("startpage.example");
-		expect(plain).not.toContain("duckduckgo.example");
-	});
-
-	it("treats --model as a one-shot override of modelRoles.web", async () => {
-		vi.spyOn(globalThis, "fetch").mockImplementation(makeFetchMock());
-		let stdout = "";
-		vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
-			stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
-			return true;
-		});
-
-		await runSearchCommand({
-			query: "explicit model override",
+	it.each([
+		{
+			name: "honors modelRoles.web for the implicit request",
+			model: undefined,
+			shown: "startpage.example",
+			hidden: "duckduckgo.example",
+		},
+		{
+			name: "treats --model as a one-shot override of modelRoles.web",
 			model: "web/duckduckgo",
-			limit: 1,
-			expanded: false,
+			shown: "duckduckgo.example",
+			hidden: "startpage.example",
+		},
+	])("$name", async ({ model, shown, hidden }) => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(makeFetchMock());
+		let stdout = "";
+		vi.spyOn(process.stdout, "write").mockImplementation(chunk => {
+			stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+			return true;
 		});
-
+		await runSearchCommand({ query: "role selection", model, limit: 1, expanded: false });
 		const plain = stripVTControlCharacters(stdout);
-		expect(plain).toContain("duckduckgo.example");
-		expect(plain).not.toContain("startpage.example");
+		expect(plain).toContain(shown);
+		expect(plain).not.toContain(hidden);
 	});
 });

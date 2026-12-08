@@ -6,7 +6,7 @@
  * (bit 0 clearing with Thumb execution flag), target sample identity verification,
  * and canonicalization of confirmed dynamic RegisterNatives trace events.
  */
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 
 /**
  * Standard Canonical JNI Method Record.

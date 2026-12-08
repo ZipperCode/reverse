@@ -1,12 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import { Settings } from "../../src/config/settings";
-import { resolveApproval, type ApprovalMode } from "../../src/tools/approval";
 import { AndroidNativeWorkflowTool } from "../../src/tools/android-native-workflow";
 import { UnidbgTool } from "../../src/tools/unidbg";
 import { ApkArtifactTool } from "../../src/tools/apk-artifact";
 import { FridaSessionTool } from "../../src/tools/frida-session";
-import { WriteTool } from "../../src/tools/write";
-import { resolveXdevTool, type XdevState } from "../../src/tools/xdev";
+import { resolveApproval, resolveToolTier, type ApprovalMode } from "../../src/tools/approval";
+import { resolveToolCommand, type ToolCommandState } from "../../src/tools/tool-commands";
 import type { Tool, ToolSession } from "../../src/tools";
 import { assessStepRisk } from "../../src/reverse-workflow/progression";
 import type { WorkflowStepRecord } from "../../src/reverse-workflow/contracts";
@@ -17,18 +16,18 @@ function createTestSession(cwd = "/tmp", overrides: Partial<ToolSession> = {}): 
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({}),
 		...overrides,
 	};
 }
 
-function createTestXdevState(tools: Tool[]): XdevState {
-	const state: XdevState = {
+function createTestToolCommandState(tools: Tool[]): ToolCommandState {
+	const state: ToolCommandState = {
 		tools: new Map(tools.map(t => [t.name, t])),
 		mountedNames: new Set(tools.map(t => t.name)),
 		builtInNames: new Set(tools.map(t => t.name)),
 		isActive: () => false,
-		resolve: name => resolveXdevTool(state, name),
+		resolve: name => resolveToolCommand(state, name),
 	};
 	return state;
 }
@@ -192,12 +191,11 @@ describe("P1 Reverse Tools Approval Tiers Matrix", () => {
 		}
 	});
 
-	// 4. Wrapped xd:// write dispatch preserves inner tool tier and policyKey (no bypass)
-	it("preserves inner tool tier and policyKey on xd:// write dispatch without bypass", () => {
-		const xdev = createTestXdevState([nativeWorkflow, unidbg, apkArtifact]);
-		const writeTool = new WriteTool(createTestSession("/tmp", { xdev }));
+	// 4. Wrapped tool-command dispatch preserves inner tool tier and policyKey (no bypass)
+	it("preserves inner tool tier and policyKey on tool-command dispatch without bypass", () => {
+		const toolCommands = createTestToolCommandState([nativeWorkflow, unidbg, apkArtifact]);
 
-		const xdDispatches: Array<{
+		const cmdDispatches: Array<{
 			device: string;
 			args: Record<string, unknown>;
 			tier: "read" | "write" | "exec";
@@ -228,19 +226,17 @@ describe("P1 Reverse Tools Approval Tiers Matrix", () => {
 			},
 		];
 
-		for (const { device, args, tier, mode, expectedPolicy } of xdDispatches) {
-			const payload = { path: `xd://${device}`, content: JSON.stringify(args) };
-			const res = resolveApproval(writeTool, payload, mode);
+		for (const { device, args, tier, mode, expectedPolicy } of cmdDispatches) {
+			const inner = resolveToolCommand(toolCommands, device);
+			expect(inner).toBeDefined();
+			expect(resolveToolTier(inner!, args)).toBe(tier);
+			const res = resolveApproval(inner!, args, mode);
 			expect(res.tier).toBe(tier);
 			expect(res.policy).toBe(expectedPolicy);
 		}
-		// Device-scoped user policy takes precedence over write blanket policy
-		const deviceDeny = resolveApproval(
-			writeTool,
-			{ path: "xd://unidbg", content: JSON.stringify({ action: "status" }) },
-			"yolo",
-			{ unidbg: "deny" },
-		);
+		// Device-scoped user policy takes precedence
+		const unidbgInner = resolveToolCommand(toolCommands, "unidbg")!;
+		const deviceDeny = resolveApproval(unidbgInner, { action: "status" }, "yolo", { unidbg: "deny" });
 		expect(deviceDeny.policy).toBe("deny");
 		expect(deviceDeny.policyKey).toBe("unidbg");
 	});

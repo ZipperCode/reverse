@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { OutputSink } from "@reverse/tui/tools/streaming-output";
+import { OutputSink } from "@reverse/coding-agent/tools/streaming-output";
 import {
 	compareSessionOutputMetrics,
 	computeSessionOutputMetrics,
@@ -803,8 +803,10 @@ describe("session output and compaction metrics (#20)", () => {
 			[3, 24, 0],
 		] as const) {
 			const sink = new OutputSink({
-				artifactPath: path.join(artifactsDir, `${id}.bash.log`),
-				artifactId: String(id),
+				allocateArtifact: async () => ({
+					id: String(id),
+					path: path.join(artifactsDir, `${id}.bash.log`),
+				}),
 				spillThreshold: 16,
 				artifactMaxBytes: cap,
 				artifactHeadBytes: head,

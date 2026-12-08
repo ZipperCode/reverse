@@ -14,7 +14,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $which } from "@reverse/utils";
-import { extractArchive } from "@reverse/utils/ar";
+import type * as Archive from "@reverse/utils/ar";
 import { filterEnv } from "../eval/py/runtime";
 
 // Authoritative Triton release & source pin constants
@@ -667,6 +667,7 @@ export async function buildAndInstallTritonFromSource(
 
 	// 6. Extract source archive
 	log(`[triton-src] Extracting source archive...`);
+	const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 	await extractArchive({ bytes: buf, format: "tar.gz" }, sourceExtractDir);
 
 	let sourceRoot = sourceExtractDir;

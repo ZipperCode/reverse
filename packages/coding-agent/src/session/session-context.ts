@@ -1,7 +1,12 @@
 import type { AgentMessage } from "@reverse/agent";
-import { customMessageEntryMessage, isUserRequestEntry } from "@reverse/tui/chat/transcript-entry";
-import { getAnthropicCompactionPayload, isTurnStartEntry } from "@reverse/agent/compaction";
-import { coerceServiceTierByFamily, type OpenAIResponsesHistoryPayload, type ServiceTierByFamily } from "@reverse/ai";
+import { customMessageEntryMessage, isUserRequestEntry } from "./transcript/transcript-entry";
+import { canReplayRemoteCompaction, getAnthropicCompactionPayload, isTurnStartEntry } from "@reverse/agent/compaction";
+import {
+	coerceServiceTierByFamily,
+	type Model,
+	type OpenAIResponsesHistoryPayload,
+	type ServiceTierByFamily,
+} from "@reverse/ai";
 import * as snapcompact from "@reverse/snapcompact";
 import { isRecord } from "@reverse/utils";
 import {
@@ -10,6 +15,8 @@ import {
 	createCustomMessage,
 	INTERRUPTED_THINKING_MESSAGE_TYPE,
 	isEmptyErrorTurn,
+	liveVoiceScopeChange,
+	PLAN_MODE_CONTEXT_MESSAGE_TYPE,
 	PREWALK_PLAN_MESSAGE_TYPE,
 	REWIND_REPORT_MESSAGE_TYPE,
 	VIBE_MODE_CONTEXT_MESSAGE_TYPE,
@@ -124,6 +131,11 @@ export interface SessionContext {
 	 * Only populated in transcript mode.
 	 */
 	cacheMissExplainedAt?: boolean[];
+	/**
+	 * A model/compaction/plan-mode reset follows the last assistant turn, so the
+	 * next live turn's prompt-cache miss is explained. Only set in transcript mode.
+	 */
+	nextCacheMissExplained?: boolean;
 }
 
 /** Lists session model strings to try when restoring, in fallback order. */
@@ -175,6 +187,14 @@ export interface BuildSessionContextOptions {
 	/** Archive frame bytes the LLM context attaches: the active model's {@link snapcompact.frameDataBytesBudget}
 	 *  (unset: {@link snapcompact.DEFAULT_FRAME_DATA_BYTES_BUDGET}). */
 	maxFrameDataBytes?: number;
+	/**
+	 * The model that reads this context. A compaction whose provider-native
+	 * payload it cannot replay summarizes nothing for it (the stored summary is a
+	 * placeholder), so the context stands on the previous boundary it can read
+	 * and re-expands the history behind the unreadable one. Ignored for
+	 * transcripts.
+	 */
+	model?: Model;
 }
 
 /** Options for `AgentSession.buildTranscriptSessionContext` (via `SessionProviderBoundary`). */
@@ -231,6 +251,23 @@ export type TranscriptEntry = SessionMessageEntry | CustomMessageEntry;
 
 export function isTranscriptEntry(entry: SessionEntry): entry is TranscriptEntry {
 	return entry.type === "message" || entry.type === "custom_message";
+}
+
+/**
+ * The newest compaction on `path` that `model` can read (see
+ * {@link BuildSessionContextOptions.model}), or null when there is none.
+ * Without a model the newest compaction is the boundary.
+ */
+export function getReadableCompactionEntry(
+	path: readonly SessionEntry[],
+	model: Model | undefined,
+): CompactionEntry | null {
+	for (let i = path.length - 1; i >= 0; i--) {
+		const entry = path[i];
+		if (entry.type !== "compaction") continue;
+		if (!model || canReplayRemoteCompaction(entry.preserveData, model)) return entry;
+	}
+	return null;
 }
 
 export function buildSessionContext(
@@ -305,12 +342,28 @@ export function buildSessionContext(
 	// with the wrong model id, which previously clobbered the user's pick on
 	// resume (issue #849).
 	let hasExplicitDefaultModel = false;
+	// A retry-fallback hop is ephemeral: resume and revival restore the
+	// pre-fallback model, so the thinking level the hop applied (a chain entry's
+	// `:level` suffix) must not outlive it either. Snapshot the level in effect
+	// before the first hop; it wins unless a later change (user pick, restore,
+	// non-fallback model switch) superseded the hop's own entry.
+	let preFallbackThinking: { thinkingLevel: string | undefined; configured: string | undefined } | undefined;
+	let thinkingFromFallbackHop = false;
+	let hasThinkingEntry = false;
+	let previous: SessionEntry | undefined;
 
 	for (const entry of path) {
 		if (entry.type === "thinking_level_change") {
 			thinkingLevel = entry.thinkingLevel ?? "off";
 			configuredThinkingLevel = entry.configured ?? entry.thinkingLevel ?? undefined;
+			hasThinkingEntry = true;
+			thinkingFromFallbackHop = previous?.type === "model_change" && previous.resolvedModelIsFallback === true;
 		} else if (entry.type === "model_change") {
+			if (entry.resolvedModelIsFallback !== true) {
+				preFallbackThinking = undefined;
+			} else if (!preFallbackThinking && hasThinkingEntry) {
+				preFallbackThinking = { thinkingLevel, configured: configuredThinkingLevel };
+			}
 			// New format: { model: "provider/id", role?: string }
 			if (entry.model) {
 				const role = entry.role ?? "default";
@@ -342,8 +395,16 @@ export function buildSessionContext(
 			mode = entry.mode;
 			modeData = entry.data;
 		}
+		previous = entry;
+	}
+	if (preFallbackThinking && thinkingFromFallbackHop) {
+		thinkingLevel = preFallbackThinking.thinkingLevel;
+		configuredThinkingLevel = preFallbackThinking.configured;
 	}
 
+	if (options?.model && !options.transcript) {
+		compaction = getReadableCompactionEntry(path, options.model);
+	}
 	const injectedTtsrRules = Array.from(injectedTtsrRulesSet);
 
 	// Index on the path of the latest `/clear` boundary, or -1 when none. The
@@ -412,7 +473,14 @@ export function buildSessionContext(
 		}
 	}
 
+	// The notebook is injected where its own journal entry sits among the emitted messages,
+	// not at index 0: a later notebook write then leaves every earlier message byte-identical,
+	// so the provider's cached prefix survives a resume.
+	const notes = options?.transcript ? undefined : getContextNotes(path);
+	let notesAt: number | undefined;
+
 	const appendMessage = (entry: SessionEntry) => {
+		if (notes && entry.id === notes.entryId) notesAt = messages.length;
 		handleEntryResetTracking(entry);
 		if (entry.type === "message") {
 			if (
@@ -426,7 +494,9 @@ export function buildSessionContext(
 		} else if (entry.type === "custom_message") {
 			if (
 				!options?.transcript &&
-				(entry.customType === PREWALK_PLAN_MESSAGE_TYPE || entry.customType === VIBE_MODE_CONTEXT_MESSAGE_TYPE)
+				(entry.customType === PREWALK_PLAN_MESSAGE_TYPE ||
+					entry.customType === VIBE_MODE_CONTEXT_MESSAGE_TYPE ||
+					entry.customType === PLAN_MODE_CONTEXT_MESSAGE_TYPE)
 			) {
 				return;
 			}
@@ -515,17 +585,26 @@ export function buildSessionContext(
 		// marker before the first retained entry instead (other lanes use the
 		// commit timestamp). The summary itself keeps the commit timestamp, which
 		// still retires the tail's pre-compaction usage reports.
+		const firstKeptIdx = path.findIndex(
+			(entry, index) => index < compactionIdx && entry.id === compaction.firstKeptEntryId,
+		);
+		const snapshotIdx = compaction.providerReplayThroughEntryId
+			? path.findIndex(entry => entry.id === compaction.providerReplayThroughEntryId)
+			: -1;
+		// Remote replacement items take the place of raw kept turns for the
+		// provider, but never for the display transcript.
+		const replaced = remoteReplacementHistory !== undefined && !options?.transcript;
+		const retainedStart =
+			!replaced && firstKeptIdx >= 0
+				? firstKeptIdx
+				: (replaced || (anthropicPayload && compaction.firstKeptEntryId === "")) &&
+					  snapshotIdx >= 0 &&
+					  snapshotIdx < compactionIdx
+					? snapshotIdx + 1
+					: compactionIdx;
 		let historyRewriteAt: number | undefined;
 		if (anthropicPayload !== undefined) {
-			const firstKeptIdx = path.findIndex(entry => entry.id === compaction.firstKeptEntryId);
-			const snapshotIdx =
-				compaction.firstKeptEntryId === "" && compaction.providerReplayThroughEntryId
-					? path.findIndex(entry => entry.id === compaction.providerReplayThroughEntryId)
-					: -1;
-			const firstRetained =
-				(firstKeptIdx >= 0 && firstKeptIdx < compactionIdx ? path[firstKeptIdx] : undefined) ??
-				(snapshotIdx >= 0 && snapshotIdx < compactionIdx - 1 ? path[snapshotIdx + 1] : undefined) ??
-				path[compactionIdx + 1];
+			const firstRetained = path[retainedStart < compactionIdx ? retainedStart : compactionIdx + 1];
 			// The message's own time, not the entry's: an assistant message is
 			// stamped when its stream starts and saved after it ends, so a marker
 			// derived from the entry would postdate that turn and strip its thinking.
@@ -556,6 +635,25 @@ export function buildSessionContext(
 				historyRewriteAt,
 			},
 		);
+		// A live-ended notice paired with a kept prompt belongs to the tail,
+		// not to the summarized prefix. Rebuild the converter state at the cut
+		// so that the kept answer (including signed thinking) replays unchanged.
+		if (!options?.transcript) {
+			for (let i = retainedStart - 1; i > resetBoundaryIdx; --i) {
+				const entry = path[i];
+				const message =
+					entry.type === "message"
+						? entry.message
+						: entry.type === "custom_message"
+							? customMessageEntryMessage(entry)
+							: undefined;
+				const change = message && liveVoiceScopeChange(message);
+				if (change !== undefined) {
+					if (change) compactionSummaryMsg.liveVoiceOpen = true;
+					break;
+				}
+			}
+		}
 		// Agent context (non-transcript): summary first so the LLM sees the
 		// compacted context before recent messages.
 		if (!options?.transcript) {
@@ -577,7 +675,6 @@ export function buildSessionContext(
 			isRecord(compaction.details) &&
 			compaction.details.kind === "experimental-context-rollover"
 		) {
-			const firstKeptIdx = path.findIndex(entry => entry.id === compaction.firstKeptEntryId);
 			for (let i = compactionIdx - 1; i > resetBoundaryIdx; i--) {
 				const entry = path[i];
 				if (!isRolloverRequestEntry(entry)) continue;
@@ -593,15 +690,7 @@ export function buildSessionContext(
 		// turns visible instead of showing only the summary and post-compaction.
 		if (!remoteReplacementHistory || options?.transcript) {
 			// Emit kept messages (before compaction, starting from firstKeptEntryId).
-			const firstKeptIdx = path.findIndex(
-				(entry, index) => index < compactionIdx && entry.id === compaction.firstKeptEntryId,
-			);
-			const snapshotIdx =
-				anthropicPayload && compaction.firstKeptEntryId === "" && compaction.providerReplayThroughEntryId
-					? path.findIndex(entry => entry.id === compaction.providerReplayThroughEntryId)
-					: -1;
-			const retainedStart = firstKeptIdx >= 0 ? firstKeptIdx : snapshotIdx >= 0 ? snapshotIdx + 1 : -1;
-			if (retainedStart >= 0 && retainedStart < compactionIdx) {
+			if (retainedStart < compactionIdx) {
 				let displayStartIdx = retainedStart;
 				if (options?.transcript) {
 					// `findCutPoint` may leave the collapsed display's kept region
@@ -630,13 +719,8 @@ export function buildSessionContext(
 					appendMessage(entry);
 				}
 			}
-		} else if (compaction.providerReplayThroughEntryId) {
-			const replayThroughIdx = path.findIndex(entry => entry.id === compaction.providerReplayThroughEntryId);
-			if (replayThroughIdx >= 0 && replayThroughIdx < compactionIdx) {
-				for (let i = replayThroughIdx + 1; i < compactionIdx; i++) {
-					appendMessage(path[i]);
-				}
-			}
+		} else {
+			for (let i = retainedStart; i < compactionIdx; i++) appendMessage(path[i]);
 		}
 
 		// Display transcript: emit the summary at the chronological compaction
@@ -661,10 +745,9 @@ export function buildSessionContext(
 		}
 	}
 
-	if (!options?.transcript) {
-		const notes = getContextNotes(path);
+	if (notes) {
 		const renderedNotes = renderContextNotes(path);
-		if (notes && renderedNotes.length > 0) {
+		if (renderedNotes.length > 0) {
 			const sourceEntry = path.find(entry => entry.id === notes.entryId);
 			if (sourceEntry) {
 				// A native Anthropic compaction block must open the request, and the
@@ -674,11 +757,17 @@ export function buildSessionContext(
 				// retained assistant turn with its tool results.
 				const head = messages[0];
 				let insertAt = 0;
-				if (head?.role === "compactionSummary" && head.providerPayload?.type === "anthropicCompaction") {
+				// The summary opens every rebuild of its window, so a notebook with no entry in the
+				// kept messages starts right after it.
+				if (head?.role === "compactionSummary") {
 					insertAt = 1;
-					if (messages[insertAt]?.role === "assistant") insertAt++;
-					while (messages[insertAt]?.role === "toolResult") insertAt++;
+					if (head.providerPayload?.type === "anthropicCompaction" && messages[insertAt]?.role === "assistant") {
+						insertAt++;
+					}
 				}
+				if (notesAt !== undefined && notesAt > insertAt) insertAt = notesAt;
+				// Never split an assistant turn from its tool results.
+				while (messages[insertAt]?.role === "toolResult") insertAt++;
 				messages.splice(
 					insertAt,
 					0,
@@ -784,6 +873,7 @@ export function buildSessionContext(
 	return {
 		messages,
 		cacheMissExplainedAt: options?.transcript ? cacheMissExplainedAt : undefined,
+		nextCacheMissExplained: options?.transcript ? pendingReset : undefined,
 		thinkingLevel,
 		configuredThinkingLevel,
 		serviceTier,

@@ -155,10 +155,14 @@ export function resolveJavaHomeFromBinary(javaBinaryPath: string): string | null
 		if (real === "/usr/bin/java" || real === "/usr") return null;
 
 		// macOS OpenJDK bundle structure (.../libexec/openjdk.jdk/Contents/Home/bin/java)
-		const contentsHomeIdx = real.indexOf("/Contents/Home");
+		const normalizedReal = real.replaceAll("\\", "/");
+		const contentsHomeIdx = normalizedReal.indexOf("/Contents/Home");
 		if (contentsHomeIdx !== -1) {
 			const javaHome = real.slice(0, contentsHomeIdx + "/Contents/Home".length);
-			if (fs.existsSync(path.join(javaHome, "bin", "java"))) {
+			if (
+				fs.existsSync(path.join(javaHome, "bin", "java")) ||
+				(process.platform === "win32" && fs.existsSync(path.join(javaHome, "bin", "java.exe")))
+			) {
 				return javaHome;
 			}
 		}
@@ -169,8 +173,10 @@ export function resolveJavaHomeFromBinary(javaBinaryPath: string): string | null
 			if (parent === "/usr" || parent === "/usr/local") {
 				return null;
 			}
-			const ext = process.platform === "win32" ? ".exe" : "";
-			if (fs.existsSync(path.join(parent, "bin", `java${ext}`))) {
+			if (
+				fs.existsSync(path.join(parent, "bin", "java")) ||
+				(process.platform === "win32" && fs.existsSync(path.join(parent, "bin", "java.exe")))
+			) {
 				return parent;
 			}
 		}
@@ -430,6 +436,7 @@ export function getReverseInstallPlan(
 			agentDir: options.agentDir,
 			cwd: options.cwd,
 			settings: options.settings,
+			filter: { tool: item.id },
 		});
 
 	const statusById: Record<string, ReverseToolStatus | ReverseServiceStatus> = {};
@@ -869,6 +876,40 @@ export function getReverseInstallPlan(
 			};
 		}
 
+		if (service.installer === "native-mcp") {
+			// Preflight check: 提前校验配置文件中的禁用列表与冲突配置，避免在已被禁用或配置冲突时盲目规划与安装
+			const projectConfig = readMcpConfigFileSync(path.join(options.cwd ?? getProjectDir(), ".reverse", "mcp.json"));
+			const userConfig = readMcpConfigFileSync(path.join(options.agentDir ?? getAgentDir(), "mcp.json"));
+
+			if (
+				userConfig?.disabledServers?.includes(service.serverName) ||
+				projectConfig?.disabledServers?.includes(service.serverName)
+			) {
+				return {
+					item,
+					canInstall: false,
+					steps: [],
+					missingDependencies: [],
+					reason: `MCP server "${service.serverName}" is currently disabled in MCP config. Re-enable it before installing.`,
+				};
+			}
+			const targetServerConfig = getNativeMcpServer(
+				service.id === "x64dbg-mcp" ? "x64dbg" : service.id === "ghidra-mcp" ? "ghidra" : "radare2",
+				{ agentDir: options.agentDir },
+			);
+			const existingServer =
+				projectConfig?.mcpServers?.[service.serverName] ?? userConfig?.mcpServers?.[service.serverName];
+			if (existingServer && !isServerConfigIdentical(existingServer, targetServerConfig)) {
+				return {
+					item,
+					canInstall: false,
+					steps: [],
+					missingDependencies: [],
+					reason: `Server "${service.serverName}" already exists in MCP config with a conflicting configuration. Remove or rename it first.`,
+				};
+			}
+		}
+
 		// Recursively plan prerequisite tools (e.g. node for jshook/playwright, radare2 for r2mcp)
 		let prereqsOk = true;
 		for (const reqId of service.requires) {
@@ -911,77 +952,53 @@ export function getReverseInstallPlan(
 				argv: installArgv,
 				riskNote: `Installs managed ${JSHOOK_PACKAGE_NAME}@${JSHOOK_PACKAGE_VERSION} and ${WEBCRACK_PACKAGE_NAME}@${WEBCRACK_PACKAGE_VERSION} into ${installDir}. ${service.riskNote}`,
 				isDependency: false,
+				installer: "jshookmcp",
 				manualInstructions: service.manualInstructions[platform],
 			});
 		} else if (service.installer === "native-mcp") {
-			// Preflight check: 提前校验配置文件中的禁用列表与冲突配置，避免在已被禁用或配置冲突时盲目规划与安装
-			const projectConfig = readMcpConfigFileSync(path.join(options.cwd ?? getProjectDir(), ".reverse", "mcp.json"));
-			const userConfig = readMcpConfigFileSync(path.join(options.agentDir ?? getAgentDir(), "mcp.json"));
-
-			if (
-				userConfig?.disabledServers?.includes(service.serverName) ||
-				projectConfig?.disabledServers?.includes(service.serverName)
-			) {
-				canInstall = false;
-				reason = `MCP server "${service.serverName}" is currently disabled in MCP config. Re-enable it before installing.`;
-			} else {
-				const targetServerConfig = getNativeMcpServer(
-					service.id === "x64dbg-mcp" ? "x64dbg" : service.id === "ghidra-mcp" ? "ghidra" : "radare2",
-					{ agentDir: options.agentDir },
-				);
-				const existingServer =
-					projectConfig?.mcpServers?.[service.serverName] ?? userConfig?.mcpServers?.[service.serverName];
-				if (existingServer && !isServerConfigIdentical(existingServer, targetServerConfig)) {
-					canInstall = false;
-					reason = `Server "${service.serverName}" already exists in MCP config with a conflicting configuration. Remove or rename it first.`;
-				} else {
-					canInstall = true;
-				}
-			}
-			if (canInstall) {
-				if (service.id === "x64dbg-mcp") {
-					const cmdStr = "pip install x64dbg_automate[mcp]==0.9.2";
-					steps.push({
-						id: service.id,
-						name: service.name,
-						kind: "mcp",
-						packageManager: "pip",
-						command: cmdStr,
-						argv: ["pip", "install", "x64dbg_automate[mcp]==0.9.2"],
-						riskNote: service.riskNote,
-						isDependency: false,
-						installer: "native-mcp",
-						manualInstructions: service.manualInstructions[platform],
-					});
-				} else if (service.id === "ghidra-mcp") {
-					const cmdStr = "pip install ghidra_mcp-2.0.0-py3-none-any.whl[headless]";
-					steps.push({
-						id: service.id,
-						name: service.name,
-						kind: "mcp",
-						packageManager: "pip",
-						command: cmdStr,
-						argv: ["pip", "install", "ghidra_mcp[headless]"],
-						riskNote: service.riskNote,
-						isDependency: false,
-						installer: "native-mcp",
-						manualInstructions: service.manualInstructions[platform],
-					});
-				} else if (service.id === "r2mcp") {
-					const cmdStr = "r2pm -Uci r2mcp";
-					steps.push({
-						id: service.id,
-						name: service.name,
-						kind: "mcp",
-						packageManager: "r2pm",
-						command: cmdStr,
-						argv: ["r2pm", "-Uci", "r2mcp"],
-						riskNote: service.riskNote,
-						isDependency: false,
-						installer: "native-mcp",
-						manualInstructions: service.manualInstructions[platform],
-					});
-				}
+			canInstall = true;
+			if (service.id === "x64dbg-mcp") {
+				const cmdStr = "pip install x64dbg_automate[mcp]==0.9.2";
+				steps.push({
+					id: service.id,
+					name: service.name,
+					kind: "mcp",
+					packageManager: "pip",
+					command: cmdStr,
+					argv: ["pip", "install", "x64dbg_automate[mcp]==0.9.2"],
+					riskNote: service.riskNote,
+					isDependency: false,
+					installer: "native-mcp",
+					manualInstructions: service.manualInstructions[platform],
+				});
+			} else if (service.id === "ghidra-mcp") {
+				const cmdStr = "pip install ghidra_mcp-2.0.0-py3-none-any.whl[headless]";
+				steps.push({
+					id: service.id,
+					name: service.name,
+					kind: "mcp",
+					packageManager: "pip",
+					command: cmdStr,
+					argv: ["pip", "install", "ghidra_mcp[headless]"],
+					riskNote: service.riskNote,
+					isDependency: false,
+					installer: "native-mcp",
+					manualInstructions: service.manualInstructions[platform],
+				});
+			} else if (service.id === "r2mcp") {
+				const cmdStr = "r2pm -Uci r2mcp";
+				steps.push({
+					id: service.id,
+					name: service.name,
+					kind: "mcp",
+					packageManager: "r2pm",
+					command: cmdStr,
+					argv: ["r2pm", "-Uci", "r2mcp"],
+					riskNote: service.riskNote,
+					isDependency: false,
+					installer: "native-mcp",
+					manualInstructions: service.manualInstructions[platform],
+				});
 			}
 		} else if (service.id === "playwright-mcp") {
 			canInstall = true;

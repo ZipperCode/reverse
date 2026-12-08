@@ -28,14 +28,14 @@ interface RunnerCall {
 
 function createTestSession(
 	cwd: string,
-	allocateOutputArtifact?: (toolType: string) => Promise<{ id?: string; path?: string }>,
+	allocateOutputArtifact?: (toolType?: string) => Promise<{ id?: string; path?: string }>,
 ): ToolSession {
 	return {
 		cwd,
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		...(allocateOutputArtifact ? { allocateOutputArtifact } : {}),
 	};
 }
@@ -616,7 +616,7 @@ describe("adb_observe screencap artifacts", () => {
 			});
 			const tool = new AdbObserveTool(
 				createTestSession(tempDir, async toolType => {
-					allocations.push(toolType);
+					allocations.push(toolType ?? "adb_observe");
 					return { id: "shot-1", path: artifactPath };
 				}),
 				{ which: () => "/usr/bin/adb", runner },

@@ -4,11 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { EvidenceStore } from "@reverse/coding-agent/evidence/store";
-import {
-	ReplicationLedgerTool,
-	UiSurfaceCaptureTool,
-	type ToolSession,
-} from "@reverse/coding-agent/tools";
+import { ReplicationLedgerTool, UiSurfaceCaptureTool, type ToolSession } from "@reverse/coding-agent/tools";
 import type { AdbRunner } from "@reverse/coding-agent/tools/adb-observe";
 import { BUILTIN_TOOL_NAMES, normalizeToolName } from "@reverse/coding-agent/tools/builtin-names";
 import type { BrowserReverseRunner } from "@reverse/coding-agent/tools/js-hook-preset";
@@ -25,7 +21,7 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 
@@ -82,8 +78,12 @@ describe("UiSurfaceCaptureTool", () => {
 										dom: {
 											tokens: { fonts: ["Inter"], textColors: ["#111827"], bgColors: ["#ffffff"] },
 											layout: {
-												landmarks: [{ tag: "main", label: "Sign In", box: { x: 0, y: 0, w: 1440, h: 900 } }],
-												controls: [{ tag: "button", label: "Sign in", box: { x: 400, y: 300, w: 120, h: 40 } }],
+												landmarks: [
+													{ tag: "main", label: "Sign In", box: { x: 0, y: 0, w: 1440, h: 900 } },
+												],
+												controls: [
+													{ tag: "button", label: "Sign in", box: { x: 400, y: 300, w: 120, h: 40 } },
+												],
 											},
 											assets: { stylesheets: ["/app.css"], scripts: ["/app.js"] },
 										},
@@ -148,10 +148,18 @@ describe("UiSurfaceCaptureTool", () => {
 			expect(webRes.details.viewports?.length).toBe(2);
 			expect(webRes.details.evidence_id).toBeDefined();
 			expect(webRes.details.bound_item_id).toBe(itemId);
-			expect(webRes.details.created_files).toContain(".reverse/blueprint/ui/login-page/viewport-1440.png");
-			expect(webRes.details.created_files).toContain(".reverse/blueprint/ui/login-page/viewport-390.png");
-			expect(webRes.details.created_files).toContain(".reverse/blueprint/ui/login-page/tokens.json");
-			expect(webRes.details.created_files).toContain(".reverse/blueprint/ui/login-page/layout.json");
+			expect(webRes.details.created_files).toContain(
+				path.join(".reverse", "blueprint", "ui", "login-page", "viewport-1440.png"),
+			);
+			expect(webRes.details.created_files).toContain(
+				path.join(".reverse", "blueprint", "ui", "login-page", "viewport-390.png"),
+			);
+			expect(webRes.details.created_files).toContain(
+				path.join(".reverse", "blueprint", "ui", "login-page", "tokens.json"),
+			);
+			expect(webRes.details.created_files).toContain(
+				path.join(".reverse", "blueprint", "ui", "login-page", "layout.json"),
+			);
 
 			const statesRes = await tool.execute("c2", {
 				action: "capture_web_states",
@@ -161,8 +169,12 @@ describe("UiSurfaceCaptureTool", () => {
 				case_kind: "state_transition",
 			});
 			expect(statesRes.details.states?.length).toBe(1);
-			expect(statesRes.details.created_files).toContain(".reverse/blueprint/ui/login-page/states/state-1.png");
-			expect(statesRes.details.created_files).toContain(".reverse/blueprint/ui/login-page/states/states.json");
+			expect(statesRes.details.created_files).toContain(
+				path.join(".reverse", "blueprint", "ui", "login-page", "states", "state-1.png"),
+			);
+			expect(statesRes.details.created_files).toContain(
+				path.join(".reverse", "blueprint", "ui", "login-page", "states", "states.json"),
+			);
 
 			const evalRes = await ledgerTool.execute("e1", { action: "evaluate" });
 			expect(evalRes.details.evaluation?.items[0]?.status).toBe("complete");

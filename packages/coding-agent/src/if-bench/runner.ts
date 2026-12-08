@@ -11,12 +11,12 @@
 import type { Api, ApiKeyResolver, AssistantMessage, Context, Message, Model, ProviderSessionState } from "@reverse/ai";
 import { logger } from "@reverse/utils";
 import type { BenchRuntime, BenchTarget, StreamSimpleFn } from "../cli/bench-runtime";
-import { formatModelSelectorValue } from "@reverse/tui/overlays/model-selector";
+import { formatModelSelectorValue } from "../config/model-selector";
 import { formatModelString } from "../config/model-resolver";
-import { shouldDisableReasoning, toReasoningEffort } from "@reverse/tui/thinking";
+import { shouldDisableReasoning, toReasoningEffort } from "../thinking/levels";
 import type { Action } from "./actions";
 import { applyActions, initialArray, makeActions } from "./actions";
-import type { IfBenchFailure, IfBenchObserver } from "@reverse/tui/apps/if-bench-board";
+import type { IfBenchFailure, IfBenchObserver } from "../modes/view-model/apps/if-bench-board";
 import type { CatPlacement } from "./protocol";
 import { assessResponse, buildSystemPrompt, buildTurnPrompt } from "./protocol";
 

@@ -3,7 +3,7 @@ import * as path from "node:path";
 import { type WasmGrammarInfo, type WasmGrammarQuery, wasmGrammarFor } from "@reverse/natives";
 import { getNativeGrammarsDir, logger, withFileLock } from "@reverse/utils";
 import { withDownload } from "../downloads/activity";
-import { downloadFile } from "./tools-manager";
+import { downloadFile } from "../downloads/file";
 
 /**
  * On-demand tree-sitter grammars. Less common languages ship as WebAssembly

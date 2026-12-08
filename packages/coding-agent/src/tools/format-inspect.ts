@@ -16,7 +16,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { isRecord, prompt } from "@reverse/utils";
 import { filterEnv } from "../eval/py/runtime";
 import { redactEvidenceText, type EvidenceAssuranceLevel } from "../evidence/contracts";
@@ -1324,13 +1324,29 @@ async function runBoundedKaitaiCompiler(options: {
 }): Promise<CompilerSubprocessResult> {
 	throwIfAborted(options.signal);
 
-	const child = spawn(options.compilerPath, options.args, {
-		cwd: options.cwd,
-		detached: process.platform !== "win32",
-		stdio: ["ignore", "pipe", "pipe"],
-		env: options.env,
-		windowsHide: true,
-	});
+	const isWinBatch = process.platform === "win32" && /\.(?:bat|cmd)$/i.test(options.compilerPath);
+	const quoteCmdToken = (token: string): string =>
+		/[\s"&|<>^()]/.test(token) ? `"${token.replace(/"/g, '\\"')}"` : token;
+	const child = isWinBatch
+		? spawn(
+				process.env.ComSpec || "cmd.exe",
+				["/d", "/s", "/c", `"${[options.compilerPath, ...options.args].map(quoteCmdToken).join(" ")}"`],
+				{
+					cwd: options.cwd,
+					detached: false,
+					stdio: ["ignore", "pipe", "pipe"],
+					env: options.env,
+					windowsHide: true,
+					windowsVerbatimArguments: true,
+				},
+			)
+		: spawn(options.compilerPath, options.args, {
+				cwd: options.cwd,
+				detached: process.platform !== "win32",
+				stdio: ["ignore", "pipe", "pipe"],
+				env: options.env,
+				windowsHide: true,
+			});
 
 	let stdout = "";
 	let stderr = "";
@@ -3082,7 +3098,7 @@ export class FormatInspectTool implements AgentTool<typeof formatInspectSchema, 
 		const resolveTargetSampleRel = (rawRef: string, sourceLabel: string): string => {
 			rejectNetworkOrUriPath(sourceLabel, rawRef);
 			const resolved = path.resolve(ctx.resolvedProjectDir, rawRef.trim());
-			const rel = path.relative(ctx.resolvedProjectDir, resolved);
+			const rel = path.relative(ctx.resolvedProjectDir, resolved).replace(/\\/g, "/");
 			if (!sampleByNormRel.has(rel)) {
 				throw new ToolError(
 					`${sourceLabel} references sample '${rawRef}' ('${rel}'), which is not listed in 'sample_paths'.`,

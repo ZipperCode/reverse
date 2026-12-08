@@ -22,7 +22,7 @@ import {
 } from "../reverse-runtime-session/dynamic-events";
 import { EvidenceStore } from "../evidence/store";
 import type { ToolSession } from "./index";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import {
 	defaultFridaRunner,

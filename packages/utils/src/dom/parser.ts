@@ -2,6 +2,7 @@ import { Document, type DocumentFragment, Element, Text } from "./core";
 
 /** Closing-tag patterns for raw-text elements, reused across parses (callers reset `lastIndex`). */
 const RAW_TEXT_CLOSE: Record<string, RegExp> = { script: /<\/script\s*>/gi, style: /<\/style\s*>/gi };
+/** Closing-tag patterns for HTML RCDATA elements: text up to the close tag, entities decoded, no tags. */
 const RCDATA_CLOSE: Record<string, RegExp> = { textarea: /<\/textarea\s*>/gi, title: /<\/title\s*>/gi };
 const DOCTYPE_PATTERN = /<!doctype\b/iy;
 const TAG_NAME_PATTERN = /[^\s/>]+/y;
@@ -365,7 +366,8 @@ export function parseInto(html: string, document: Document, root: Document | Doc
 			index = next;
 			continue;
 		}
-		// Feed titles follow XML rules and SVG titles can contain child elements.
+		// Feeds keep XML parsing (CDATA titles) and SVG `<title>` holds child elements, so only HTML-namespace
+		// elements of an HTML document get RCDATA treatment.
 		if (!xmlLike && namespace === HTML_NAMESPACE && Object.hasOwn(RCDATA_CLOSE, parsed.name) && !parsed.selfClosing) {
 			const [text, next] = readUntilClose(html, index, RCDATA_CLOSE[parsed.name]);
 			if (text) element.appendChild(new Text(decodeEntities(text), document));
@@ -384,6 +386,7 @@ export function parseInto(html: string, document: Document, root: Document | Doc
 	}
 }
 
+/** Read the text from `index` up to the next `closePattern` match (or EOF); returns it and the index past the close tag. */
 function readUntilClose(html: string, index: number, closePattern: RegExp): [text: string, next: number] {
 	closePattern.lastIndex = index;
 	const match = closePattern.exec(html);

@@ -242,7 +242,7 @@ export const toolsSettingsZhCN: Record<string, SettingTranslation> = {
 	},
 	"generate_image.enabled": {
 		label: "生成图片",
-		description: "启用 generate_image 工具（文生图生成和编辑）。当 tools.xdev 开启时以 xd:// 设备形式暴露。",
+		description: "启用 generate_image 工具（文生图生成和编辑）。当 tools.commands 开启时以工具命令形式暴露。",
 	},
 	"computer.enabled": {
 		label: "计算机",
@@ -389,26 +389,6 @@ export const toolsSettingsZhCN: Record<string, SettingTranslation> = {
 		description:
 			"在等待卡片、作业胶囊和作业面板中，为每个运行中的后台作业绘制实时小组件（根据其输出生成的图表、进度条、状态网格）。`widget` 模型角色（默认：`smol`）会为每个作业编写一份规范；后续更新无需再次调用模型",
 	},
-	"tools.xdev": {
-		label: "xd:// 工具",
-		description:
-			"将不常用的（可发现的）工具挂载到 xd:// 设备 URL 下，通过 read/write 驱动，而不是在每个请求中携带其 schema。显式工具列表授予 read 但省略 write 的会话会通过仅设备写入传输挂载设备（除设备外，只有 local:// 暂存区可写）。禁用则将所有已启用工具暴露在顶层。",
-	},
-	"tools.xdevDocs": {
-		label: "xd:// 提示文档",
-		description:
-			"选择哪些已挂载设备的文档和 schema 内联到系统提示中。内置模式保持核心工具内联，MCP 和扩展工具按需获取。",
-		options: {
-			inline: { label: "所有设备", description: "内联每个已挂载设备的文档和 schema。" },
-			builtins: { label: "仅内置", description: "内联内置文档；按需获取 MCP 和扩展文档。" },
-			catalog: { label: "仅目录", description: "列出所有设备；按需获取全部文档。" },
-		},
-	},
-	"tools.xdevInlineDevices": {
-		label: "xd:// 内联设备",
-		description:
-			"当 xd:// 提示文档设为“仅内置”时，内联名称匹配这些 glob 模式的动态设备（例如 mcp__context_mode_*）。“仅目录”会忽略此设置。",
-	},
 	"extensionHandlers.toolCallTimeoutMs": {
 		label: "工具调用处理器超时（毫秒）",
 		description: "扩展 tool_call 处理器的正有限活动工作超时；无效值使用 30000ms，等待 REVERSE 自有对话框的时间不计入",
@@ -491,10 +471,6 @@ export const toolsSettingsZhCN: Record<string, SettingTranslation> = {
 		description:
 			"允许主代理写入 out:// 显示 Markdown 回复并继续执行；默认仅在交互界面启用，显式设置适用于其他会话模式。子代理不提供此能力。",
 	},
-	"tools.xdevNotices": {
-		label: "工具设备挂载通知",
-		description: "显示 xd:// 工具挂载和卸载通知；关闭仅隐藏通知，代理仍会在下次请求时获知工具变化。",
-	},
 	"extensionHandlers.modeControl": {
 		label: "扩展模式控制",
 		description: "允许扩展通过 ctx.sessionModes.set() 进入和退出 plan、vibe、goal 和 loop 模式；读取模式状态始终可用",
@@ -503,5 +479,221 @@ export const toolsSettingsZhCN: Record<string, SettingTranslation> = {
 		label: "扩展回复渲染器",
 		description:
 			"允许扩展更改助手回复的绘制方式、就地重绘回复并接收其自有链接的点击；会话、导出和模型上下文仍保留原始回复文本",
+	},
+	"act.enabled": {
+		label: "Act（评判选点动作）",
+		description:
+			"在浏览器操作中启用 tab.act/tab.expect，在桌面控制中启用 win.act/win.expect：由 judge 模型角色根据意图选择目标元素或核查屏幕。Auto 在首个可用 judge 为原生模型时启用",
+		options: {
+			auto: { label: "自动", description: "当首个可用评判模型为原生模型时启用" },
+			on: { label: "开启", description: "始终启用，无论 judge 角色解析到哪个模型" },
+			off: { label: "关闭", description: "禁用 act 辅助动作" },
+		},
+	},
+	"binja.installDir": {
+		label: "Binary Ninja 安装目录",
+		description:
+			"包含 Binary Ninja 核心库或 macOS .app 包的目录；留空依次查找 $BN_INSTALL_DIR、Binary Ninja 用户目录 lastrun 文件及默认安装位置",
+	},
+	"binja.python": {
+		label: "Binary Ninja Python",
+		description: "可加载安装目录下 Binary Ninja Python API 的 Python 3 解释器；留空自动检测",
+	},
+	"browser.webkit": {
+		label: "WebKit 浏览器",
+		description:
+			"在安装内置无头 WebKit 引擎时优先使用它打开标签页，而非托管 Chromium（未安装浏览器时自动下载到 ~/.o2/lib/abkit）。显式指定 app、relay、Browser CDP URL、Tern 和 cmux 仍优先。可用 PI_BROWSER_WEBKIT=0/1 覆盖。",
+	},
+	"browser.webkitPath": {
+		label: "WebKit 引擎路径",
+		description:
+			"WebKit 引擎宿主可执行文件或 ABKit 引擎目录（内含 ABHost / Windows 下 ABHost.exe）。未设置时使用已安装的 ~/.o2/lib/abkit/ABHost。支持 ~ 与 PI_BROWSER_WEBKIT_PATH 覆盖。",
+	},
+	"commit.enabled": {
+		label: "选择性提交 (Selective Commit)",
+		description: "启用 commit eval 预置工具与 /commit：仅提交当前代理及其子代理编写的代码行",
+	},
+	"computer.takeover": {
+		label: "桌面控制接管策略",
+		description: "窗口输入何时接管真实鼠标与键盘（按 Escape 可中止），而非在后台运行",
+		options: {
+			fallback: {
+				label: "回退接管",
+				description: "优先后台；后台路由不可用时短暂将目标窗口前置，随后恢复原应用焦点。代理也可单次请求接管",
+			},
+			foreground: {
+				label: "前台接管",
+				description: "仅由用户策略决定：对已在前台的窗口及后台不可用的调用接管输入；其余保持后台",
+			},
+			always: { label: "总是接管", description: "每次窗口与元素输入均接管前台并在调用后恢复焦点" },
+			refuse: {
+				label: "拒绝接管",
+				description: "永不接管：后台不可用时直接失败，同时拒绝代理自发的接管、置顶和菜单操作",
+			},
+		},
+	},
+	"dev.autoqa": {
+		label: "自动 QA 上报",
+		description: "自动工具问题上报（`report_issue`）。默认开启；首次上报会请求同意，拒绝后将禁用直至显式重新开启",
+	},
+	"dev.autoqaPush.endpoint": {
+		label: "自动 QA 推送端点",
+		description: "接收自动 QA JSON 报告的完整 URL",
+	},
+	"disassembler.backend": {
+		label: "反汇编后端",
+		description:
+			"read 选择器与 eval 中 dsm 命名空间使用的分析后端；裸读可执行文件仅显示元数据。Auto 在已安装 IDA Pro 时优先使用 IDA，否则使用 Ghidra（首次分析时自动下载）；Binary Ninja 仅在显式选择时使用",
+		options: {
+			auto: {
+				label: "自动",
+				description: "检测到含 idalib 的 IDA Pro 时优先使用，否则使用 Ghidra；从不自动选用 Binary Ninja",
+			},
+			ghidra: {
+				label: "Ghidra",
+				description: "通过 PyGhidra 运行；未安装时首次分析自动准备 Ghidra 12.2、JDK 25 与 PyGhidra",
+			},
+			ida: { label: "IDA Pro", description: "通过 idalib 运行；未找到安装时禁用分析" },
+			binja: {
+				label: "Binary Ninja",
+				description: "通过其无头 Python API 运行（需支持无头模式的许可证）；Auto 从不选用；未找到安装时禁用",
+			},
+			none: { label: "无", description: "仅展示可执行文件元数据；禁用反汇编分析" },
+		},
+	},
+	"disassembler.idleCloseSec": {
+		label: "反汇编数据库空闲关闭超时",
+		description:
+			"保存并关闭空闲超过此秒数的无引用数据库（0 = 永不）；仍持有的 dsm 句柄保持打开。重新打开时会重置 exec 命名空间",
+		options: {
+			"0": { label: "永不" },
+			"300": { label: "5 分钟" },
+			"900": { label: "15 分钟" },
+			"1800": { label: "30 分钟" },
+			"3600": { label: "1 小时" },
+		},
+	},
+	"disassembler.maxOpen": {
+		label: "最大同时打开数据库数",
+		description:
+			"每个项目同时打开的最大数据库数（每个实例对应一个带后端和二进制标识的 disasm 单元）；超出时会逐出最久未引用的空闲库。用完请关闭持有的 dsm 句柄",
+		options: {
+			"2": { label: "2" },
+			"4": { label: "4" },
+			"8": { label: "8" },
+			"16": { label: "16" },
+		},
+	},
+	"extensionRenderers.transcriptPresenters": {
+		label: "扩展记录呈现器",
+		description: "允许扩展以完整形态、紧凑单行或隐藏方式绘制工具调用等记录块；会话、导出与模型上下文保持不变",
+	},
+	"find.timeoutMs": {
+		label: "Find 超时时间",
+		description:
+			"单次 find 工具调用的墙钟时间预算（毫秒，1000 到 600000）。评判模型较慢时可调高；超时后返回目前已验证的命中",
+		options: {
+			"20000": { label: "20 秒" },
+			"60000": { label: "1 分钟" },
+			"120000": { label: "2 分钟" },
+			"300000": { label: "5 分钟" },
+			"600000": { label: "10 分钟" },
+		},
+	},
+	"find.verifyModel": {
+		label: "Find 校验模型",
+		description:
+			"find 段落校验优先尝试的模型选择器（例如 openrouter/liquid/d1-ultra），优先于 judge 角色；文件名与草图排序仍使用 judge 角色。未设置时由 judge 角色校验",
+	},
+	"ghidra.installDir": {
+		label: "Ghidra 安装目录",
+		description:
+			"Ghidra 12+ 安装目录（含 Ghidra/application.properties）；留空依次查找 $GHIDRA_INSTALL_DIR、Homebrew，或使用托管下载目录",
+	},
+	"ghidra.python": {
+		label: "Ghidra Python",
+		description: "可导入 pyghidra 的 Python 解释器；留空则使用基于安装包内置 wheel 构建的托管虚拟环境",
+	},
+	"gitlab.enabled": {
+		label: "GitLab CLI 工具",
+		description:
+			"启用 gitlab 工具（基于 op 派发项目、文件、Issue、合并请求、讨论、搜索、检出、推送和 CI 流水线工作流）",
+	},
+	"images.questionRouting": {
+		label: "图片提问路由",
+		description: "在模型看到图片前，允许图片工具按问题导向路由和处理图像",
+	},
+	"mcp.builtinTransforms": {
+		label: "MCP 内置转换",
+		description:
+			"跳过已有 reverse 自带工具替代的已识别 MCP 服务（例如 eval 已运行 JavaScript 时跳过 Codex 的 node_repl）",
+	},
+	"mcp.evalNamespaces": {
+		label: "MCP Eval 命名空间",
+		description: "将每个 MCP 服务暴露为 eval 全局命名空间（如 github.create_issue(...)），而非顶层工具或工具命令",
+	},
+	"mcp.idleStopMinutes": {
+		label: "MCP 空闲停止时间",
+		description: "共享 MCP 服务在连续多少分钟未使用后停止；下次请求时会自动重启",
+	},
+	"mcp.shared": {
+		label: "共享 MCP 服务",
+		description:
+			"通过守护进程运行 MCP 服务，使每个 reverse 实例共享同一服务进程与工具目录缓存。保持会话状态的服务仍保留每实例独立进程（不可用时回退为私有服务）",
+	},
+	"spotlight.experiment.enabled": {
+		label: "Spotlight 实验",
+		description: "使用 Stencil Spotlight 整形工具输出并排序 find 结果，同时记录每次整形结果到会话中",
+	},
+	"todo.backend": {
+		label: "Todo 后端",
+		description: "待办列表镜像同步的目标扩展；Native 表示仅保存在当前会话中",
+	},
+	"todo.midRunNudges": {
+		label: "运行中 Todo 提醒",
+		description: "长轮次持续修改内容时提醒更新待办列表的频率",
+		options: {
+			off: { label: "关闭", description: "运行中从不提醒" },
+			capped: { label: "上限控制", description: "在 12 次编辑或命令后提醒，在列表变更或用户发消息前最多提醒两次" },
+			backoff: { label: "指数退避", description: "按翻倍间隔持续提醒：12、24、48、96，此后每 192 次编辑或命令一次" },
+		},
+	},
+	"tools.commandDocs": {
+		label: "工具命令提示词文档",
+		description:
+			"选择哪些挂载命令将其 `--help` 文本内联到系统提示词中。仅内置项会内联核心工具而让 MCP 和扩展工具保持按需查阅。",
+		options: {
+			inline: { label: "全部命令", description: "为每个挂载命令内联帮助文档。" },
+			builtins: { label: "仅内置", description: "内联内置命令帮助；MCP 与扩展命令按需查阅。" },
+			catalog: { label: "仅目录", description: "仅列出所有命令；按需运行 `--help`。" },
+		},
+	},
+	"tools.commandInline": {
+		label: "工具命令内联帮助模式",
+		description:
+			"当“工具命令提示词文档”为“仅内置”时，同时内联名称匹配这些 glob 模式的动态命令（例如 mcp__context_mode_*）。“仅目录”忽略此项。",
+	},
+	"tools.commandNotices": {
+		label: "工具命令挂载通知",
+		description: "当 MCP 或扩展工具以命令形式挂载或卸载时显示通知；模型仍会在下一次提示时获知变更。",
+	},
+	"tools.commands": {
+		label: "工具命令化 (Tool Commands)",
+		description:
+			"将不常用（可发现）的工具挂载为带 `--help` 的 bash 命令，而非每次请求都发送其完整 schema。需要启用 bash 工具；未启用 bash 的会话仍将所有已启用工具保留在顶层。关闭则直接暴露全部已启用工具。",
+	},
+	"wait.idleTimeout": {
+		label: "Wait 空闲超时",
+		description:
+			"`wait` 在代理自身后台任务或服务无新动态时阻塞并返回运行中快照的时间。阶梯：首次 5s，连续等待 4m；固定时长：每次相同窗口；无：仅在任务完成、收到消息、引导或中断时结束。等待回复始终使用阶梯模式",
+		options: {
+			ladder: { label: "阶梯（默认）", description: "默认；先 5s，连续等待 4m" },
+			"1m": { label: "1 分钟" },
+			"5m": { label: "5 分钟" },
+			"15m": { label: "15 分钟" },
+			"30m": { label: "30 分钟" },
+			"1h": { label: "1 小时" },
+			none: { label: "无", description: "阻塞直到任务/服务完成或新消息到达" },
+		},
 	},
 };

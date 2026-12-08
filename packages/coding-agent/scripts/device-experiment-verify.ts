@@ -179,7 +179,7 @@ async function main(): Promise<void> {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		allocateOutputArtifact: async prefix => {
 			const id = `${prefix}_${Date.now()}`;
 			const artifactPath = path.join(runOutputDir, `${id}.dat`);

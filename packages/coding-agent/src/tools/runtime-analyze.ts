@@ -32,7 +32,7 @@ import type { Stats } from "node:fs";
 import * as zlib from "node:zlib";
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt, $which } from "@reverse/utils";
 import runtimeAnalyzeDescription from "../prompts/tools/runtime-analyze.md" with { type: "text" };
 import type { ToolSession } from "./index";
@@ -911,7 +911,7 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 			throw new ToolError("Missing required parameter 'path'");
 		}
 
-		const resolvedPath = resolveReadPath(targetInput, this.session.cwd);
+		const resolvedPath = await resolveReadPath(targetInput, this.session.cwd);
 
 		let targetStat: Stats;
 		try {
@@ -920,14 +920,14 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 			throw new ToolError(`Target path does not exist: ${resolvedPath} (${(err as Error).message})`);
 		}
 		if (params.output_dir) {
-			const requestedOut = resolveReadPath(params.output_dir, this.session.cwd);
+			const requestedOut = await resolveReadPath(params.output_dir, this.session.cwd);
 			await assertNoPathOverlap(resolvedPath, requestedOut);
 			if (params.metadata_path) {
-				const metaP = resolveReadPath(params.metadata_path, this.session.cwd);
+				const metaP = await resolveReadPath(params.metadata_path, this.session.cwd);
 				await assertNoPathOverlap(metaP, requestedOut);
 			}
 			if (params.engine_path) {
-				const engineP = resolveReadPath(params.engine_path, this.session.cwd);
+				const engineP = await resolveReadPath(params.engine_path, this.session.cwd);
 				await assertNoPathOverlap(engineP, requestedOut);
 			}
 		}
@@ -1600,7 +1600,9 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 			"hermes",
 			`hbc_v${bytecodeVer}_${hashes.sha256.slice(0, 8)}`,
 		);
-		const requestedOut = params.output_dir ? resolveReadPath(params.output_dir, this.session.cwd) : defaultOutDir;
+		const requestedOut = params.output_dir
+			? await resolveReadPath(params.output_dir, this.session.cwd)
+			: defaultOutDir;
 		await assertNoPathOverlap(targetPath, requestedOut);
 		const outDir = await createExclusiveOutputDir(requestedOut);
 
@@ -1704,7 +1706,7 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 
 		// 1. 若显式指定了 metadata_path，优先加载
 		if (metaPath) {
-			const resolvedMeta = resolveReadPath(metaPath, this.session.cwd);
+			const resolvedMeta = await resolveReadPath(metaPath, this.session.cwd);
 			metaBuffer = await safeReadFileBounded(resolvedMeta, signal);
 			metaPath = resolvedMeta;
 		}
@@ -1899,7 +1901,9 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 		// 3. 输出路径重叠保护与独占生成 (绝对路径基于 session.cwd 解析)
 		const baseDir = path.join(this.session.cwd, "artifacts", "runtime_analyze", "il2cpp");
 		const defaultOutDir = path.join(baseDir, `dump_v${metadataVer}_${soHashes.sha256.slice(0, 8)}`);
-		const requestedOut = params.output_dir ? resolveReadPath(params.output_dir, this.session.cwd) : defaultOutDir;
+		const requestedOut = params.output_dir
+			? await resolveReadPath(params.output_dir, this.session.cwd)
+			: defaultOutDir;
 		await assertNoPathOverlap(soPath, requestedOut);
 		if (metaPath && !metaPath.includes("!/")) await assertNoPathOverlap(metaPath, requestedOut);
 		const outDir = await createExclusiveOutputDir(requestedOut);
@@ -2119,7 +2123,7 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 
 		// 1. 若显式指定了 engine_path，优先加载
 		if (enginePath) {
-			const resolvedEngine = resolveReadPath(enginePath, this.session.cwd);
+			const resolvedEngine = await resolveReadPath(enginePath, this.session.cwd);
 			flutterBuffer = await safeReadFileBounded(resolvedEngine, signal);
 			enginePath = resolvedEngine;
 		}
@@ -2405,7 +2409,9 @@ export class RuntimeAnalyzeTool implements AgentTool<typeof runtimeAnalyzeSchema
 			baseDir,
 			`flutter_${snapshotHash ? snapshotHash.slice(0, 8) : appHashes.sha256.slice(0, 8)}`,
 		);
-		const requestedOut = params.output_dir ? resolveReadPath(params.output_dir, this.session.cwd) : defaultOutDir;
+		const requestedOut = params.output_dir
+			? await resolveReadPath(params.output_dir, this.session.cwd)
+			: defaultOutDir;
 		await assertNoPathOverlap(appPath, requestedOut);
 		if (enginePath && !enginePath.includes("!/")) await assertNoPathOverlap(enginePath, requestedOut);
 		const outDir = await createExclusiveOutputDir(requestedOut);

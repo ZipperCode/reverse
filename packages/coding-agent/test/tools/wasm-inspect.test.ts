@@ -136,7 +136,7 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 
@@ -146,9 +146,14 @@ async function writeWasmFixture(dir: string): Promise<string> {
 	return file;
 }
 
-async function makeExecutable(dir: string, body: string): Promise<string> {
+async function makeExecutable(dir: string, script: { sh: string; cmd: string }): Promise<string> {
+	if (process.platform === "win32") {
+		const binary = path.join(dir, "wasm2wat.cmd");
+		await Bun.write(binary, `@echo off\r\n${script.cmd}\r\n`);
+		return binary;
+	}
 	const binary = path.join(dir, "wasm2wat");
-	await Bun.write(binary, `#!/bin/sh\n${body}\n`);
+	await Bun.write(binary, `#!/bin/sh\n${script.sh}\n`);
 	await fs.chmod(binary, 0o755);
 	return binary;
 }
@@ -417,7 +422,10 @@ describe("wasm_inspect wat", () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wasm-inspect-wat-"));
 		try {
 			const file = await writeWasmFixture(tempDir);
-			const binary = await makeExecutable(tempDir, `printf '(module\\n  (export "add" (func 0))\\n)\\n'`);
+			const binary = await makeExecutable(tempDir, {
+				sh: `printf '(module\\n  (export "add" (func 0))\\n)\\n'`,
+				cmd: `"${process.execPath}" -e "process.stdout.write('(module\\n  (export \\"add\\" (func 0))\\n)\\n')"`,
+			});
 			const tool = new WasmInspectTool(createTestSession(tempDir), { which: () => binary });
 			const result = await tool.execute("wasm-wat", { action: "wat", path: file });
 			const details = result.details as WasmInspectDetails;
@@ -435,10 +443,10 @@ describe("wasm_inspect wat", () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wasm-inspect-wat-cap-"));
 		try {
 			const file = await writeWasmFixture(tempDir);
-			const binary = await makeExecutable(
-				tempDir,
-				"i=0\nwhile [ $i -lt 200 ]; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n'; i=$((i+1)); done",
-			);
+			const binary = await makeExecutable(tempDir, {
+				sh: "i=0\nwhile [ $i -lt 200 ]; do printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n'; i=$((i+1)); done",
+				cmd: `"${process.execPath}" -e "process.stdout.write('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\\n'.repeat(200))"`,
+			});
 			const tool = new WasmInspectTool(createTestSession(tempDir), { which: () => binary });
 			const result = await tool.execute("wasm-wat-cap", { action: "wat", path: file, max_bytes: 100 });
 			const details = result.details as WasmInspectDetails;
@@ -455,7 +463,10 @@ describe("wasm_inspect wat", () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "wasm-inspect-wat-errors-"));
 		try {
 			const file = await writeWasmFixture(tempDir);
-			const slow = await makeExecutable(tempDir, "sleep 5");
+			const slow = await makeExecutable(tempDir, {
+				sh: "sleep 5",
+				cmd: "ping -n 6 127.0.0.1 >nul 2>nul",
+			});
 			const slowTool = new WasmInspectTool(createTestSession(tempDir), { which: () => slow });
 			const timedOut = await slowTool.execute("wasm-wat-timeout", {
 				action: "wat",
@@ -467,7 +478,10 @@ describe("wasm_inspect wat", () => {
 			expect(timeoutDetails.error).toContain("timed out");
 			expect(textOf(timedOut)).toContain("timed out after 0.1s");
 
-			const failing = await makeExecutable(tempDir, "echo 'bad module' >&2\nexit 2");
+			const failing = await makeExecutable(tempDir, {
+				sh: "echo 'bad module' >&2\nexit 2",
+				cmd: "echo bad module 1>&2 & exit /b 2",
+			});
 			const failingTool = new WasmInspectTool(createTestSession(tempDir), { which: () => failing });
 			const failed = await failingTool.execute("wasm-wat-fail", { action: "wat", path: file });
 			const failureDetails = failed.details as WasmInspectDetails;

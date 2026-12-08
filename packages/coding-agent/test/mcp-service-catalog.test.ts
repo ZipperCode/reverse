@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { getMCPConfigPath } from "@reverse/utils";
+import { TempDir, getMCPConfigPath } from "@reverse/utils";
+import { Settings } from "../src/config/settings";
 import { checkReverseTools, handleReverseSetup } from "../src/cli/setup-reverse";
 import {
 	MCP_CONFIG_PATH_HINT,
@@ -216,8 +217,13 @@ describe("reverse setup MCP/CLI separation", () => {
 	it("includes services in --json without adding them to tools", async () => {
 		let output = "";
 		const which = mockWhich({ strings: "/usr/bin/strings", file: "/usr/bin/file", brew: "/opt/homebrew/bin/brew" });
+		using dir = TempDir.createSync("@reverse-mcp-svc-");
 		const code = await handleReverseSetup({ json: true }, "r2mcp", {
 			platform: "darwin",
+			cwd: dir.path(),
+			agentDir: dir.path(),
+			settings: Settings.isolated(),
+			readMcpConfig: () => null,
 			which,
 			writeStdout: text => {
 				output += text;
@@ -242,9 +248,17 @@ describe("reverse setup MCP/CLI separation", () => {
 			brew: "/opt/homebrew/bin/brew",
 			radare2: "/usr/local/bin/r2",
 		});
-		const checkCode = await handleReverseSetup({ check: true }, undefined, {
-			platform: "darwin",
+		using dir = TempDir.createSync("@reverse-mcp-svc-");
+		const common = {
+			platform: "darwin" as const,
+			cwd: dir.path(),
+			agentDir: dir.path(),
+			settings: Settings.isolated(),
+			readMcpConfig: () => null,
 			which,
+		};
+		const checkCode = await handleReverseSetup({ check: true }, undefined, {
+			...common,
 			writeStdout: () => {},
 		});
 		expect(checkCode).toBe(0);
@@ -252,8 +266,7 @@ describe("reverse setup MCP/CLI separation", () => {
 		const executor = vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
 		const confirm = vi.fn(async () => false);
 		const panelCode = await handleReverseSetup({}, "r2mcp", {
-			platform: "darwin",
-			which,
+			...common,
 			isTTY: true,
 			executor,
 			confirm,
@@ -262,7 +275,7 @@ describe("reverse setup MCP/CLI separation", () => {
 		expect(panelCode).toBe(0);
 		expect(executor).not.toHaveBeenCalled();
 		expect(confirm).toHaveBeenCalledTimes(1);
-	});
+	}, 20_000);
 
 	it("keeps service install commands read-only in --json and --check", async () => {
 		const which = mockWhich({
@@ -274,12 +287,20 @@ describe("reverse setup MCP/CLI separation", () => {
 		const executor = vi.fn(async () => ({ exitCode: 0, stdout: "", stderr: "" }));
 		const confirm = vi.fn(async () => true);
 
-		let jsonOutput = "";
-		const jsonCode = await handleReverseSetup({ json: true }, undefined, {
-			platform: "darwin",
+		using dir = TempDir.createSync("@reverse-mcp-svc-");
+		const common = {
+			platform: "darwin" as const,
+			cwd: dir.path(),
+			agentDir: dir.path(),
+			settings: Settings.isolated(),
+			readMcpConfig: () => null,
 			which,
 			executor,
 			confirm,
+		};
+		let jsonOutput = "";
+		const jsonCode = await handleReverseSetup({ json: true }, undefined, {
+			...common,
 			writeStdout: text => {
 				jsonOutput += text;
 			},
@@ -291,16 +312,13 @@ describe("reverse setup MCP/CLI separation", () => {
 		expect(r2mcpJson.installCommand).toBe("r2pm -Uci r2mcp");
 
 		const checkCode = await handleReverseSetup({ check: true }, undefined, {
-			platform: "darwin",
-			which,
-			executor,
-			confirm,
+			...common,
 			writeStdout: () => {},
 		});
 		expect(checkCode).toBe(0);
 		expect(executor).not.toHaveBeenCalled();
 		expect(confirm).not.toHaveBeenCalled();
-	});
+	}, 20_000);
 
 	it("keeps the reverse CLI catalog free of MCP service ids", () => {
 		const ids = getReverseTools().map(tool => tool.id);

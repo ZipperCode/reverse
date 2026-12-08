@@ -14,7 +14,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt, $which } from "@reverse/utils";
 import dexSearchDescription from "../prompts/tools/dex-search.md" with { type: "text" };
 import type { ToolSession } from "./index";
@@ -574,7 +574,7 @@ export class DexSearchTool implements AgentTool<typeof dexSearchSchema, DexSearc
 			throw new ToolError("target is required (path to Android .apk, .dex, or .jar/.zip file)");
 		}
 
-		const absolutePath = resolveReadPath(requestedTarget, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedTarget, this.session.cwd);
 		let targetStats: Stats;
 		try {
 			targetStats = await stat(absolutePath);

@@ -4,9 +4,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { YAML } from "bun";
 import { AuthStorage } from "@reverse/ai";
+import { removeWithRetries } from "@reverse/utils";
+import { FileLock } from "@reverse/natives";
 import { Terminal as VirtualTerminal } from "@reverse/utils/vterm";
 import { ModelRegistry } from "@reverse/coding-agent/config/model-registry";
 import { resolveModelsConfigPath, saveCustomProvider } from "@reverse/coding-agent/config/custom-provider-writer";
+import { closeDaemonClient, probeDaemon } from "@reverse/coding-agent/daemon/client";
+import { DAEMON_DIR_ENV, DAEMON_TCP_ENV } from "@reverse/coding-agent/daemon/protocol";
 
 function tempDir(prefix: string): string {
 	return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -566,9 +570,12 @@ describe("custom provider consumer contract", () => {
 				});
 			});
 		};
+		const daemonDir = path.join(home, ".reverse", "run", "daemon");
 		const env = {
 			PATH: process.env.PATH ?? "",
 			HOME: home,
+			USERPROFILE: home,
+			NODE_ENV: "test",
 			TMPDIR: home,
 			LANG: process.env.LANG ?? "en_US.UTF-8",
 			TERM: "xterm-256color",
@@ -577,7 +584,9 @@ describe("custom provider consumer contract", () => {
 			REVERSE_SKIP_SETUP: "1",
 			NO_COLOR: "1",
 			REVERSE_TUI_NATIVE: "0",
+			OMP_DAEMON_IDLE_EXIT_GRACE_MS: "1",
 			PI_TUI_NATIVE: "0",
+			[DAEMON_DIR_ENV]: daemonDir,
 		};
 		const cliBin = path.resolve(import.meta.dir, "../../dist/reverse");
 		const cliArgs = fs.existsSync(cliBin)
@@ -697,11 +706,45 @@ describe("custom provider consumer contract", () => {
 		} finally {
 			if (child.exitCode === null) child.kill();
 			await child.exited;
+			const prevDaemonDir = process.env[DAEMON_DIR_ENV];
+			const prevDaemonTcp = process.env[DAEMON_TCP_ENV];
+			process.env[DAEMON_DIR_ENV] = daemonDir;
+			delete process.env[DAEMON_TCP_ENV];
+			try {
+				await closeDaemonClient();
+				const probe = await probeDaemon();
+				if (probe) {
+					const daemonPid = probe.welcome.daemon.pid;
+					try {
+						await probe.request({ op: "shutdown" });
+					} catch {
+						// Killed below if still alive.
+					} finally {
+						probe.close();
+					}
+					const lockPath = path.join(daemonDir, "daemon.lock");
+					const deadline = Date.now() + 10_000;
+					while (FileLock.isHeld(lockPath) && Date.now() < deadline) {
+						await Bun.sleep(25);
+					}
+					if (daemonPid !== process.pid) {
+						try {
+							process.kill(daemonPid, "SIGKILL");
+						} catch {
+							// Already exited.
+						}
+					}
+				}
+			} finally {
+				if (prevDaemonDir === undefined) delete process.env[DAEMON_DIR_ENV];
+				else process.env[DAEMON_DIR_ENV] = prevDaemonDir;
+				if (prevDaemonTcp !== undefined) process.env[DAEMON_TCP_ENV] = prevDaemonTcp;
+			}
 			terminal.close();
 			screen.dispose();
 			server.stop(true);
 			authStorage?.close();
-			fs.rmSync(home, { recursive: true, force: true });
+			await removeWithRetries(home);
 		}
 	}, 60_000);
 });

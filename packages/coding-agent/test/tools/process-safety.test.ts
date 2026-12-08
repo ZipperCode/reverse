@@ -1,4 +1,6 @@
 import { describe, expect, it } from "bun:test";
+import * as os from "node:os";
+import * as path from "node:path";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import type { ToolSession } from "@reverse/coding-agent/tools";
 import { BashTool } from "@reverse/coding-agent/tools/bash";
@@ -9,7 +11,7 @@ import {
 
 function createBashTool(isolatedSettings: Record<string, unknown> = {}): BashTool {
 	const session = {
-		cwd: "/tmp",
+		cwd: os.tmpdir(),
 		hasUI: false,
 		skills: [],
 		getSessionFile: () => null,
@@ -193,11 +195,11 @@ describe("Process Termination Safety Guard (#14)", () => {
 	});
 
 	it("blocks single-file direct deletion of protected artifacts and absolute POSIX paths (#14)", async () => {
-		const projectDir = "/Users/zipper/test_proj";
+		const projectDir = path.resolve("/Users/zipper/test_proj");
 		const protectedPaths = [
-			"/Users/zipper/test_proj/.reverse",
-			"/Users/zipper/test_proj/sample.bin",
-			"/Users/zipper/test_proj/patch_artifacts/server.bin",
+			path.join(projectDir, ".reverse"),
+			path.join(projectDir, "sample.bin"),
+			path.join(projectDir, "patch_artifacts", "server.bin"),
 		];
 
 		// 1. Single-file deletion of protected file (not recursive)
@@ -212,7 +214,7 @@ describe("Process Termination Safety Guard (#14)", () => {
 		expect(rmSingle.blocked).toBe(true);
 		if (rmSingle.blocked) {
 			expect(rmSingle.reason).toContain("Direct shell deletion");
-			expect(rmSingle.matchedProtected).toContain("/Users/zipper/test_proj/sample.bin");
+			expect(rmSingle.matchedProtected).toContain(path.join(projectDir, "sample.bin"));
 		}
 		// 2. Absolute POSIX path recursive deletion
 		const rmAbs = await checkProcessTerminationSafety(
@@ -225,7 +227,7 @@ describe("Process Termination Safety Guard (#14)", () => {
 		);
 		expect(rmAbs.blocked).toBe(true);
 		if (rmAbs.blocked) {
-			expect(rmAbs.matchedProtected).toContain("/Users/zipper/test_proj/patch_artifacts/server.bin");
+			expect(rmAbs.matchedProtected).toContain(path.join(projectDir, "patch_artifacts", "server.bin"));
 		}
 		// 3. PowerShell single file deletion
 		const rmPs = await checkProcessTerminationSafety(

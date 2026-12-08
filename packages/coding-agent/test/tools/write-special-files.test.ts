@@ -2,22 +2,19 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { Settings } from "@reverse/coding-agent/config/settings";
 import type { ToolSession } from "@reverse/coding-agent/tools";
 import { WriteTool } from "@reverse/coding-agent/tools/write";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { hasFsCode, removeWithRetries, Snowflake } from "@reverse/utils";
+import { toolSession } from "../helpers/ucodingagen7";
 
 function createSession(cwd: string): ToolSession {
-	return {
-		cwd,
-		hasUI: false,
+	return toolSession(cwd, {
 		getSessionFile: () => path.join(cwd, "session.jsonl"),
 		getSessionSpawns: () => "*",
 		getArtifactsDir: () => path.join(cwd, "artifacts"),
-		settings: Settings.isolated(),
 		enableLsp: false,
-	};
+	});
 }
 
 /**
@@ -27,7 +24,7 @@ function createSession(cwd: string): ToolSession {
 async function writeInChild(
 	target: string,
 	cwd: string,
-): Promise<{ code: number | null; signal: string | null; output: string }> {
+): Promise<{ code: number | null; signal: NodeJS.Signals | number | null; output: string }> {
 	const script = `
 		import { Settings } from "@reverse/coding-agent/config/settings";
 		import { WriteTool } from "@reverse/coding-agent/tools/write";

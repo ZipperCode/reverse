@@ -1,7 +1,7 @@
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, ToolApprovalDecision } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { getProjectDir, prompt } from "@reverse/utils";
 import { EvidenceStore } from "../evidence/store";
 import featureGraphDescription from "../prompts/tools/feature-graph.md" with { type: "text" };
@@ -37,10 +37,14 @@ const featureGraphSchema = type({
 			"Action: build_js (build static JS/TS/Electron feature graph from directory, file, or .asar/.zip), build_android (build Android feature graph from decompiled directory or inventory JSON), trace (bounded causal flow trace from seed symbol/endpoint/channel/route), show (inspect a saved graph), list (list saved graphs)",
 		),
 	"workspace_path?": type("string").describe("Workspace directory relative to project root (default '.reverse')"),
-	"graph_id?": type("string").describe("Stable slug identifying the saved feature graph (required for trace/show; optional override for build_*)"),
+	"graph_id?": type("string").describe(
+		"Stable slug identifying the saved feature graph (required for trace/show; optional override for build_*)",
+	),
 	"path?": type("string").describe("Target file, directory, or archive path (required for build_js / build_android)"),
 	"include_node_modules?": type("boolean").describe("Include node_modules during build_js (default false)"),
-	"max_files?": type("number.integer >= 1").describe("Max source files to scan during build_* (default 300, max 2000)"),
+	"max_files?": type("number.integer >= 1").describe(
+		"Max source files to scan during build_* (default 300, max 2000)",
+	),
 	// Trace options
 	"seeds?": type("string[]").describe(
 		"Seed substrings to match nodes (e.g. ['login', '/api/v1/auth', 'ipc:auth:login']) for action='trace'",
@@ -87,8 +91,16 @@ function formatGraphSummary(graph: FeatureGraph, relPath: string): string {
 		`- **Target**: \`${graph.target}\``,
 		`- **Saved Path**: \`${relPath}\``,
 		`- **Files Analyzed**: ${graph.stats.files_analyzed}`,
-		`- **Nodes**: ${graph.stats.node_count} (${Object.entries(graph.stats.by_node_kind).map(([k, v]) => `${k}=${v}`).join(", ") || "none"})`,
-		`- **Edges**: ${graph.stats.edge_count} (${Object.entries(graph.stats.by_edge_kind).map(([k, v]) => `${k}=${v}`).join(", ") || "none"})`,
+		`- **Nodes**: ${graph.stats.node_count} (${
+			Object.entries(graph.stats.by_node_kind)
+				.map(([k, v]) => `${k}=${v}`)
+				.join(", ") || "none"
+		})`,
+		`- **Edges**: ${graph.stats.edge_count} (${
+			Object.entries(graph.stats.by_edge_kind)
+				.map(([k, v]) => `${k}=${v}`)
+				.join(", ") || "none"
+		})`,
 		`- **Unresolved Dynamic Sites**: ${graph.stats.unresolved_count}`,
 	];
 	const endpoints = graph.nodes.filter(n => n.kind === "endpoint").slice(0, 10);
@@ -225,7 +237,7 @@ export class FeatureGraphTool implements AgentTool<typeof featureGraphSchema, Fe
 					if (!params.path?.trim()) {
 						throw new ToolError("'path' is required for action='build_js'.");
 					}
-					const targetPath = resolveReadPath(params.path, projectDir);
+					const targetPath = await resolveReadPath(params.path, projectDir);
 					const graph = await buildJsFeatureGraph(targetPath, {
 						graphId: params.graph_id,
 						includeNodeModules: params.include_node_modules,
@@ -255,7 +267,7 @@ export class FeatureGraphTool implements AgentTool<typeof featureGraphSchema, Fe
 					if (!params.path?.trim()) {
 						throw new ToolError("'path' is required for action='build_android'.");
 					}
-					const targetPath = resolveReadPath(params.path, projectDir);
+					const targetPath = await resolveReadPath(params.path, projectDir);
 					const graph = await buildAndroidFeatureGraph(targetPath, {
 						graphId: params.graph_id,
 						maxFiles: params.max_files,
@@ -301,7 +313,10 @@ export class FeatureGraphTool implements AgentTool<typeof featureGraphSchema, Fe
 					let traceRelPath: string | undefined;
 					if (params.record_evidence || params.bind_item_id) {
 						const slug = sanitizeGraphId(`${graph.graph_id}-${params.feature || params.seeds[0] || "trace"}`);
-						const traceDest = assertWithinPath(getFeatureGraphDir(projectDir, workspacePath), `${slug}.trace.json`);
+						const traceDest = assertWithinPath(
+							getFeatureGraphDir(projectDir, workspacePath),
+							`${slug}.trace.json`,
+						);
 						await atomicWriteFile(traceDest, deterministicJsonStringify(trace));
 						traceRelPath = path.relative(projectDir, traceDest);
 					}
@@ -338,7 +353,10 @@ export class FeatureGraphTool implements AgentTool<typeof featureGraphSchema, Fe
 					}
 					const relPath = path.relative(
 						projectDir,
-						assertWithinPath(getFeatureGraphDir(projectDir, workspacePath), `${sanitizeGraphId(graph.graph_id)}.json`),
+						assertWithinPath(
+							getFeatureGraphDir(projectDir, workspacePath),
+							`${sanitizeGraphId(graph.graph_id)}.json`,
+						),
 					);
 					return {
 						content: [{ type: "text", text: formatGraphSummary(graph, relPath) }],
@@ -358,7 +376,9 @@ export class FeatureGraphTool implements AgentTool<typeof featureGraphSchema, Fe
 						lines.push("_No feature graphs built yet._");
 					} else {
 						for (const g of graphs) {
-							lines.push(`- \`${g.graph_id}\` (${g.platform}): ${g.node_count} nodes, ${g.edge_count} edges — \`${g.relative_path}\``);
+							lines.push(
+								`- \`${g.graph_id}\` (${g.platform}): ${g.node_count} nodes, ${g.edge_count} edges — \`${g.relative_path}\``,
+							);
 						}
 					}
 					return {

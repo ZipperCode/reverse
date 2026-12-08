@@ -212,7 +212,7 @@ export function generateDeterministicPlan(
 			break;
 
 		case "ELF": {
-			const lowerPath = targetPath.toLowerCase();
+			const lowerPath = targetPath.replace(/\\/g, "/").toLowerCase();
 			const goalLower = options?.goal?.toLowerCase() ?? "";
 			const hasJniGoal =
 				goalLower.includes("jni") ||

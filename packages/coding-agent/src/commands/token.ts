@@ -78,7 +78,7 @@ export default class Token extends Command {
 	static examples = [
 		"# Get API key for Anthropic\n  reverse token anthropic",
 		"# Get raw Copilot credential JSON\n  reverse token github-copilot --raw",
-		"# Force refresh and get Gemini CLI token\n  reverse token google-gemini-cli --force-refresh",
+		"# Force refresh and get a Codex token\n  reverse token openai-codex --force-refresh",
 		"# List Anthropic OAuth accounts\n  reverse token anthropic --list",
 		"# Get the 2nd Anthropic OAuth account's token\n  reverse token anthropic --account 2",
 	];

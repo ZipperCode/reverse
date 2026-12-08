@@ -4,7 +4,7 @@ import { isDynamicLocator, parseDynamicLocator } from "../reverse-runtime-sessio
 import type { ReverseWorkflowStore } from "../reverse-workflow/store";
 import type { ReverseKnowledgeStore } from "./store";
 import type { ToolSession } from "../tools/index";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import {
 	type ReverseKnowledgeRecord,
 	type RetainKnowledgeInput,

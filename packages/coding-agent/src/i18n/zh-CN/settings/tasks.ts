@@ -282,4 +282,40 @@ export const tasksSettingsZhCN: Record<string, SettingTranslation> = {
 		description:
 			"允许通过 taskFile 指定 UTF-8 指令文件（绝对路径或 local://）；每项在 task 与 taskFile 中选择一个，派发时记录文件内容与 SHA-256。",
 	},
+	"ovnfs.path": {
+		label: "ovnfs 可执行文件",
+		description:
+			"ovnfs 可执行文件路径；未设置时从 PATH 查找 `ovnfs`。找到后所有独立副本均通过 ovnfs 写时复制检出（约一秒完成，无论仓库大小）提供：系统提示会引导代理使用检出而非 git worktree 或复制，isolation.backend 为 auto 时隔离子代理与 /wt 均使用检出",
+	},
+	"task.autoParallel": {
+		label: "自动并行拆分",
+		description:
+			"询问通过 'judge' 角色解析出的原生评判模型，新顶层提示中哪些部分可以并发运行。需要原生评判模型和 task 工具；缺少时不进行评判。",
+		options: {
+			off: { label: "关闭", description: "从不拆分提示" },
+			suggest: { label: "建议", description: "对每个提示进行评判并报告拆分建议，但不强制执行" },
+			on: { label: "开启", description: "当提示可拆分为独立子任务时，指示代理并行委派" },
+		},
+	},
+	"task.crossInstance": {
+		label: "跨实例代理通信",
+		description: "允许本机上的其他 reverse 实例读取代理输出并发送可唤醒代理的消息",
+	},
+	"task.steps": {
+		label: "顺序任务步骤 (steps)",
+		description:
+			"派生任务接收有序的 `steps` 列表而非单个 `task`：子代理先执行第一步，完成后再依次接收下一步；超过 4 步时早期消息会合并多步。最后一步的结果即为任务结果。",
+	},
+	"task.workerThreads": {
+		label: "子代理工作线程数",
+		description:
+			"子代理的最大工作线程数。最多 8 个并发子代理在主线程运行；第 9 个起启用工作线程，每翻倍增加 1 个（18、36、72）。空闲 1 分钟后停止；0 表示全部保留在主线程",
+		options: {
+			"0": { label: "仅主线程" },
+			"1": { label: "最多 1 个工作线程" },
+			"2": { label: "最多 2 个工作线程" },
+			"4": { label: "最多 4 个工作线程", description: "默认" },
+			"8": { label: "最多 8 个工作线程" },
+		},
+	},
 };

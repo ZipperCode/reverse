@@ -5,7 +5,9 @@
 # directory* at startup and evaluates its `preload` entries before running the
 # script. A bun-shebang bin (what `bun link` creates for `src/cli.ts`)
 # therefore inherits whatever `preload` the directory you happen to be in
-# declares.
+# declares. Running `reverse`/`pi` inside an unrelated Bun project can execute — and
+# crash on — that project's preload, e.g.
+#   error: Cannot find module '@v12sh/utils/frontmatter' from '.../loader.ts'
 #
 # Bun only reads the *exact* cwd (it does not walk parents) and ignores
 # `--config`/`BUN_BE_BUN` for this, so the fix is to launch Bun from an empty,
@@ -14,6 +16,7 @@
 set -e
 
 # Resolve this script's real location even when invoked through a symlink
+# (`$HOME/.bun/bin/reverse` -> this file).
 self=$0
 while [ -L "$self" ]; do
 	link=$(readlink "$self")
@@ -30,11 +33,23 @@ timing_preload=$scripts_dir/../../utils/src/module-timer.ts
 launch_dir=${REVERSE_DEV_LAUNCH_DIR:-${HOME}/.reverse/.dev-cwd}
 [ -d "$launch_dir" ] || mkdir -p "$launch_dir"
 
+# REVERSE_JITDUMP=1: JavaScriptCore logs every JIT compilation to
+# ~/.reverse/jitdump/jit-*-<pid>.dump so native profilers (`sample`, perf) can name
+# JIT frames. Bun reads the options only at startup; reverse unsets them before
+# spawning anything and deletes dumps of exited processes. Dumps grow by
+# megabytes per second while code compiles.
+if [ "${REVERSE_JITDUMP:-}" = 1 ]; then
+	BUN_JSC_useJITDump=1
+	BUN_JSC_jitDumpDirectory=${HOME}/.reverse/jitdump
+	[ -d "$BUN_JSC_jitDumpDirectory" ] || mkdir -p "$BUN_JSC_jitDumpDirectory"
+	export BUN_JSC_useJITDump BUN_JSC_jitDumpDirectory
+fi
+
 REVERSE_LAUNCH_CWD=$PWD
 export REVERSE_LAUNCH_CWD
 cd "$launch_dir"
 # Herdr 0.7.5 validates the foreground process name. The macOS shell can
-# preserve process identity while still running the development CLI through Bun.
+# preserve REVERSE's identity while still running the development CLI through Bun.
 run_bun() {
 	if [ "${HERDR_ENV:-}" = 1 ] && [ "$(uname -s)" = Darwin ]; then
 		exec -a reverse bun "$@"
@@ -42,7 +57,11 @@ run_bun() {
 	exec bun "$@"
 }
 
-if [ -n "${REVERSE_TIMING:-}" ]; then
-	run_bun --preload "$preload" --preload "$timing_preload" "$cli" "$@"
-fi
+# Plain timing measures startup without source instrumentation. Match whole
+# tokens, using the same option separators as the timing report.
+sep='[,:;+[:space:]]'
+case ",${REVERSE_TIMING:-${PI_TIMING:-}}," in
+	*${sep}modules${sep}* | *${sep}full${sep}*)
+		run_bun --preload "$preload" --preload "$timing_preload" "$cli" "$@" ;;
+esac
 run_bun --preload "$preload" "$cli" "$@"

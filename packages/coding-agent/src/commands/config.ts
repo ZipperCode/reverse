@@ -7,7 +7,7 @@ import { getEffectiveLocale } from "../config/persisted-locale";
 import { CLI_TRANSLATIONS_ZH_CN } from "../i18n/zh-CN/cli";
 import { configHelp as commandHelp } from "../cli/command-help";
 import { type ConfigAction, type ConfigCommandArgs, type ConfigScope, runConfigCommand } from "../cli/config-cli";
-import { initTheme } from "@reverse/tui/theme";
+import { initTheme } from "../ui/theme/service";
 
 function helpStr(key: string, fallback: string): string {
 	return getEffectiveLocale() === "zh-CN" ? (CLI_TRANSLATIONS_ZH_CN[key] ?? fallback) : fallback;
@@ -57,6 +57,10 @@ export default class Config extends Command {
 			},
 			options: ["global", "project"],
 		}),
+		config: Flags.string({
+			description: "Load an extra config.yml-style overlay for get/list (repeatable)",
+			multiple: true,
+		}),
 	};
 
 	async run(): Promise<void> {
@@ -71,10 +75,11 @@ export default class Config extends Command {
 			flags: {
 				json: flags.json,
 				scope: flags.scope as ConfigScope | undefined,
+				config: flags.config,
 			},
 		};
 
-		await initTheme();
+		initTheme();
 		await runConfigCommand(cmd);
 	}
 }

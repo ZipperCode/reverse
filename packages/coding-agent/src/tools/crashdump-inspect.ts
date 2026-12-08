@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import type { Stats } from "node:fs";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { formatBytes, prompt } from "@reverse/utils";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -1073,7 +1073,7 @@ export class CrashdumpInspectTool implements AgentTool<typeof crashdumpInspectSc
 	): Promise<AgentToolResult<CrashdumpInspectDetails> & { details: CrashdumpInspectDetails }> {
 		throwIfAborted(signal);
 
-		const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+		const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 
 		let fileStat: Stats;
 		try {

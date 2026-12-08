@@ -77,4 +77,14 @@ export const shellSettingsZhCN: Record<string, SettingTranslation> = {
 		label: "Python 解释器",
 		description: "可选：指定确切的 Python 可执行文件路径。设置后将跳过自动 Python 运行时发现。",
 	},
+	"bash.allowedEnvVars": {
+		label: "Bash 允许的环境变量前缀",
+		description:
+			"匹配 bash.patterns 允许规则时允许作为前置 KEY=VALUE 前缀的精确环境变量名（不支持通配符）。接受任意值，因此请仅列出安全的构建/测试变量；PATH、LD_PRELOAD、BASH_ENV、*_RUNNER、*_WRAPPER 等变量可导致任意命令执行。",
+	},
+	"bash.reapBackground": {
+		label: "回收后台进程",
+		description:
+			"当代理停止时提醒其 bash 调用遗留的后台进程（`cmd &`、`nohup`），并在会话结束时终止未注册为服务的 `&` 进程；非交互运行（print、RPC、ACP）中关闭",
+	},
 };

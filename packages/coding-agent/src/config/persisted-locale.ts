@@ -1,6 +1,7 @@
 import { isSettingsInitialized, Settings, settings } from "./settings";
 import { cfgLanguage } from "../modes/settings";
-import { resolveEffectiveLocale, type SupportedLocale } from "@reverse/utils/i18n";
+import { resolveEffectiveLocale, setCachedConfiguredLocale, type SupportedLocale } from "@reverse/utils/i18n";
+import { getProjectDir } from "@reverse/utils";
 
 let cachedReadOnlySettings: Settings | undefined;
 
@@ -14,11 +15,19 @@ export function getCachedReadOnlySettings(): Settings | undefined {
  */
 export async function loadEffectiveSettings(): Promise<Settings> {
 	if (isSettingsInitialized()) {
+		setCachedConfiguredLocale(cfgLanguage.get(Settings.instance));
 		return Settings.instance;
 	}
 	if (!cachedReadOnlySettings) {
-		cachedReadOnlySettings = await Settings.loadReadOnly();
+		let cwd: string;
+		try {
+			cwd = getProjectDir();
+		} catch {
+			cwd = process.cwd();
+		}
+		cachedReadOnlySettings = await Settings.loadReadOnly({ cwd });
 	}
+	setCachedConfiguredLocale(cfgLanguage.get(cachedReadOnlySettings));
 	return cachedReadOnlySettings;
 }
 
@@ -32,10 +41,14 @@ export function getEffectiveLocale(): SupportedLocale {
 		return resolveEffectiveLocale(env);
 	}
 	if (isSettingsInitialized()) {
-		return resolveEffectiveLocale(cfgLanguage.get(settings));
+		const configured = cfgLanguage.get(settings);
+		setCachedConfiguredLocale(configured);
+		return resolveEffectiveLocale(configured);
 	}
 	if (cachedReadOnlySettings) {
-		return resolveEffectiveLocale(cfgLanguage.get(cachedReadOnlySettings));
+		const configured = cfgLanguage.get(cachedReadOnlySettings);
+		setCachedConfiguredLocale(configured);
+		return resolveEffectiveLocale(configured);
 	}
 	return resolveEffectiveLocale();
 }

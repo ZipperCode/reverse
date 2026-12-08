@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "../tool-errors";
 import { untilAborted } from "@reverse/utils/abortable";
 import type { HTMLElement } from "@reverse/utils/dom";
 import { TempDir } from "@reverse/utils/temp";
@@ -51,7 +51,7 @@ interface CursorPageGlobal {
 	readonly document: CursorDocument;
 	readonly innerWidth: number;
 	readonly innerHeight: number;
-	__reverseRecordingCursorCleanup?: () => void;
+	__ompRecordingCursorCleanup?: () => void;
 	addEventListener(type: string, listener: (event: CursorMouseEvent) => void, capture: boolean): void;
 	removeEventListener(type: string, listener: (event: CursorMouseEvent) => void, capture: boolean): void;
 }
@@ -226,7 +226,7 @@ function recordingError(error: unknown, action: string): BrowserRecordingError {
 export function installCursorOverlay(): void {
 	const state = globalThis as unknown as CursorPageGlobal;
 	const document = state.document;
-	state.__reverseRecordingCursorCleanup?.();
+	state.__ompRecordingCursorCleanup?.();
 	let root: CursorElement | undefined;
 	let pointer: CursorElement | undefined;
 	const onMove = (event: CursorMouseEvent): void => {
@@ -262,20 +262,20 @@ export function installCursorOverlay(): void {
 	else document.addEventListener("DOMContentLoaded", mount, { once: true });
 	state.addEventListener("mousemove", onMove, true);
 	state.addEventListener("mousedown", onDown, true);
-	state.__reverseRecordingCursorCleanup = () => {
+	state.__ompRecordingCursorCleanup = () => {
 		document.removeEventListener("DOMContentLoaded", mount);
 		state.removeEventListener("mousemove", onMove, true);
 		state.removeEventListener("mousedown", onDown, true);
 		root?.remove();
 		document.getElementById("__reverse_recording_cursor__")?.remove();
-		delete state.__reverseRecordingCursorCleanup;
+		delete state.__ompRecordingCursorCleanup;
 	};
 }
 
 /** Page function removing the cursor overlay `installCursorOverlay` drew, and its listeners. */
 export function removeCursorOverlay(): void {
 	const state = globalThis as unknown as CursorPageGlobal;
-	state.__reverseRecordingCursorCleanup?.();
+	state.__ompRecordingCursorCleanup?.();
 	state.document.getElementById("__reverse_recording_cursor__")?.remove();
 }
 

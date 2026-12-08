@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import type { Message, Usage } from "@reverse/ai";
 import { getDialectDefinition } from "@reverse/ai/dialect";
+import { userMessage } from "./helpers/uai7";
 
 function usage(): Usage {
 	return {
@@ -14,7 +15,7 @@ function usage(): Usage {
 }
 
 const messages: Message[] = [
-	{ role: "user", content: "Find pi", timestamp: 1 },
+	userMessage("Find pi", 1),
 	{
 		role: "assistant",
 		content: [

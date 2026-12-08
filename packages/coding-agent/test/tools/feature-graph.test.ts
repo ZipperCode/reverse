@@ -3,11 +3,7 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@reverse/coding-agent/config/settings";
-import {
-	FeatureGraphTool,
-	ReplicationLedgerTool,
-	type ToolSession,
-} from "@reverse/coding-agent/tools";
+import { FeatureGraphTool, ReplicationLedgerTool, type ToolSession } from "@reverse/coding-agent/tools";
 import { BUILTIN_TOOL_NAMES, normalizeToolName } from "@reverse/coding-agent/tools/builtin-names";
 import { removeWithRetries } from "@reverse/utils";
 
@@ -17,7 +13,7 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 
@@ -86,7 +82,11 @@ describe("FeatureGraphTool", () => {
 				graph_id: "desktop-app",
 			});
 			expect(buildRes.details.graph?.stats.files_analyzed).toBe(3);
-			expect(buildRes.details.graph?.unresolved.some(u => u.kind === "http_call" && u.expression.includes("dynamicEndpointUrl"))).toBe(true);
+			expect(
+				buildRes.details.graph?.unresolved.some(
+					u => u.kind === "http_call" && u.expression.includes("dynamicEndpointUrl"),
+				),
+			).toBe(true);
 
 			const upsertRes = await ledgerTool.execute("u1", {
 				action: "upsert",
@@ -183,9 +183,9 @@ describe("FeatureGraphTool", () => {
 			expect(trace.touches.components.some(n => n.label === "ReceiptActivity")).toBe(true);
 
 			// Failure path: missing graph
-			await expect(
-				tool.execute("t3", { action: "trace", graph_id: "nonexistent", seeds: ["foo"] }),
-			).rejects.toThrow("not found");
+			await expect(tool.execute("t3", { action: "trace", graph_id: "nonexistent", seeds: ["foo"] })).rejects.toThrow(
+				"not found",
+			);
 		} finally {
 			await removeWithRetries(tmpDir);
 		}

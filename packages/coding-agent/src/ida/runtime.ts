@@ -1,11 +1,11 @@
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { DisasmUnavailableError, type WorkerRuntime } from "../disasm/backend";
 import { Settings } from "../config/settings";
 import type { ToolSession } from "../tools";
 import { cfgIdaInstall, probeIdaPythonEnvironment } from "./install";
 import { filterEnv } from "../eval/py/runtime";
 import { cfgIdaPython } from "./settings";
 /** Raised when no Python interpreter can load idalib (`ida_domain` + `idapro`). */
-export class IdaUnavailableError extends ToolError {
+export class IdaUnavailableError extends DisasmUnavailableError {
 	constructor(message: string) {
 		super(message);
 		this.name = "IdaUnavailableError";
@@ -13,10 +13,7 @@ export class IdaUnavailableError extends ToolError {
 }
 
 /** Interpreter and environment used to spawn IDA worker processes. */
-export interface IdaRuntime {
-	pythonPath: string;
-	env: Record<string, string>;
-}
+export type IdaRuntime = WorkerRuntime;
 
 const runtimes = new Map<string, Promise<IdaRuntime>>();
 
@@ -33,7 +30,9 @@ export async function resolveIdaRuntime(session: ToolSession): Promise<IdaRuntim
 	const installDir = cfgIdaInstall.get(session.settings);
 	if (!installDir) {
 		return Promise.reject(
-			new IdaUnavailableError("IDA unavailable: disabled (ida.enabled) or no IDA install with idalib found."),
+			new DisasmUnavailableError(
+				"IDA unavailable: no IDA install with idalib found (ida.installDir, $IDADIR, ida-config.json, standard paths).",
+			),
 		);
 	}
 	const python = cfgIdaPython.get(session.settings)?.trim() || undefined;

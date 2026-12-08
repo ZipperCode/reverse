@@ -7,15 +7,17 @@
  * and Triton replay request handoff.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
+import { removeWithRetries } from "@reverse/utils";
 import { Settings } from "../../src/config/settings";
 import type { ToolSession } from "../../src/tools";
 import { InstructionTraceTool, instructionTraceSchema } from "../../src/tools/instruction-trace";
 import { executeInstructionTrace, type InstructionTraceMetadata } from "../../src/tools/instruction-trace-agent";
+import * as fridaMod from "../../src/tools/frida";
 import type { FridaRunner } from "../../src/tools/frida";
 
 function createTestSession(cwd: string, planModeEnabled = false): ToolSession {
@@ -24,7 +26,7 @@ function createTestSession(cwd: string, planModeEnabled = false): ToolSession {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		getPlanModeState: () => ({ enabled: planModeEnabled, planFilePath: "/tmp/PLAN.md" }),
 	};
 }
@@ -432,7 +434,7 @@ describe("InstructionTraceTool", () => {
 			expect(res.metadata.replay_handoff?.valid).toBe(false);
 			expect(res.metadata.replay_handoff?.notice).toContain("truncated");
 		} finally {
-			await fs.rm(tempDir, { recursive: true, force: true });
+			await removeWithRetries(tempDir);
 		}
 	});
 
@@ -474,7 +476,7 @@ describe("InstructionTraceTool", () => {
 			expect(capturedCliArgs).not.toContain("-D");
 			expect(capturedCliArgs).not.toContain("local");
 		} finally {
-			await fs.rm(tempDir, { recursive: true, force: true });
+			await removeWithRetries(tempDir);
 		}
 	});
 
@@ -521,33 +523,62 @@ describe("InstructionTraceTool", () => {
 			expect(content).toContain("mr:0x7ffffff0:8:0xdeadbeef");
 			expect(content).toContain("r:x0=0x7ffffff0");
 		} finally {
-			await fs.rm(tempDir, { recursive: true, force: true });
+			await removeWithRetries(tempDir);
 		}
 	});
 
 	it("cleans up destination artifacts if publication fails", async () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "trace-pub-fail-"));
-		const session = createTestSession(tempDir);
-		const tool = new InstructionTraceTool(session);
+		try {
+			const session: ToolSession = {
+				...createTestSession(tempDir),
+				allocateOutputArtifact: async () => ({
+					id: "trace-conflict-artifact",
+					path: path.join(tempDir, "staged-trace.jsonl"),
+				}),
+			};
+			const tool = new InstructionTraceTool(session);
 
-		// Existing destination file to trigger safePublishArtifact conflict (COPYFILE_EXCL)
-		const conflictDest = path.join(tempDir, "conflict.jsonl");
-		await fs.writeFile(conflictDest, "existing data");
+			const stdoutPayload = [
+				`__INSTRUCTION_TRACE_META__${JSON.stringify({ arch: "arm64" })}__INSTRUCTION_TRACE_META_END__`,
+				`__INSTRUCTION_TRACE_CHUNK__0:${Buffer.from('{"type":"instruction","address":"0x1000","bytes":"00000000","size":4,"disasm":"nop"}\n').toString("base64")}__INSTRUCTION_TRACE_CHUNK_END__`,
+				`__INSTRUCTION_TRACE_DONE__{"success":true,"reason":"function_return","instruction_count":1}__INSTRUCTION_TRACE_DONE_END__`,
+			].join("\n");
+			vi.spyOn(fridaMod, "fridaDependency").mockReturnValue({
+				id: "frida",
+				available: true,
+				path: "frida",
+			});
+			vi.spyOn(fridaMod, "defaultFridaRunner").mockResolvedValue({
+				exitCode: 0,
+				stdout: Buffer.from(stdoutPayload, "utf-8"),
+				stderr: "",
+				outputBytes: Buffer.byteLength(stdoutPayload),
+				truncated: false,
+				timedOut: false,
+			});
 
-		await expect(
-			tool.execute("call-conflict", {
-				action: "capture",
-				pid: 1234,
-				module: "target",
-				function: "main",
-				output_path: "conflict.jsonl",
-			}),
-		).rejects.toThrow();
+			// Existing destination file to trigger safePublishArtifact conflict (COPYFILE_EXCL)
+			const conflictDest = path.join(tempDir, "conflict.jsonl");
+			await fs.writeFile(conflictDest, "existing data");
 
-		// Ensure existing file was preserved and not overwritten
-		const preserved = await fs.readFile(conflictDest, "utf-8");
-		expect(preserved).toBe("existing data");
-		await fs.rm(tempDir, { recursive: true, force: true });
+			await expect(
+				tool.execute("call-conflict", {
+					action: "capture",
+					pid: 1234,
+					module: "target",
+					function: "main",
+					output_path: "conflict.jsonl",
+				}),
+			).rejects.toThrow();
+
+			// Ensure existing file was preserved and not overwritten
+			const preserved = await fs.readFile(conflictDest, "utf-8");
+			expect(preserved).toBe("existing data");
+		} finally {
+			vi.restoreAllMocks();
+			await removeWithRetries(tempDir);
+		}
 	});
 
 	it("rewrites metadata and manifest replay_handoff trace path to published destination across output_path", async () => {
@@ -621,7 +652,7 @@ describe("InstructionTraceTool", () => {
 			expect(manifest.first_registers?.n).toBe("0x0");
 			expect(manifest.first_registers?.z).toBe("0x1");
 		} finally {
-			await fs.rm(tempDir, { recursive: true, force: true });
+			await removeWithRetries(tempDir);
 		}
 	});
 });

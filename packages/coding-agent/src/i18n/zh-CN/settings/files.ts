@@ -137,4 +137,8 @@ export const filesSettingsZhCN: Record<string, SettingTranslation> = {
 		label: "自动修复解析回归",
 		description: "当编辑破坏文件的 AST 解析时，让 smol 模型修复损坏区域（通过重新解析验证；失败则回退为警告）",
 	},
+	"edit.magic.model": {
+		label: "Magic 编辑模型",
+		description: "用于执行 magic 模式文件编辑的模型选择器或角色别名（如 @slow），留空则使用 smol 角色",
+	},
 };

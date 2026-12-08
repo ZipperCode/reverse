@@ -4,7 +4,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { getAgentDir, logger } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
 import nativeMcpSessionDescription from "../prompts/tools/native-mcp-session.md" with { type: "text" };
@@ -301,12 +301,12 @@ export class NativeMcpSessionTool implements AgentTool<typeof nativeMcpSessionSc
 
 	get #mcpManager(): MCPManager {
 		// 严密隔离会话：要求 ToolSession 显式持有 mcpManager，绝不退化为进程全局单例
-		if (!this.session.mcpManager) {
+		if (!this.session.mcpManager || !("connectServers" in this.session.mcpManager)) {
 			throw new ToolError(
-				"No active session MCP manager available; session isolation requires an active MCP manager.",
+				"No active local MCP manager available; session isolation requires an active MCP manager.",
 			);
 		}
-		return this.session.mcpManager;
+		return this.session.mcpManager as MCPManager;
 	}
 	get #agentDir(): string {
 		const s = this.session.settings;
@@ -567,7 +567,7 @@ export class NativeMcpSessionTool implements AgentTool<typeof nativeMcpSessionSc
 
 				let programInfo: Record<string, unknown> | null = null;
 				if (infoRes.structuredContent && typeof infoRes.structuredContent === "object") {
-					programInfo = infoRes.structuredContent;
+					programInfo = infoRes.structuredContent as Record<string, unknown>;
 				} else {
 					try {
 						programInfo = JSON.parse(rawText);

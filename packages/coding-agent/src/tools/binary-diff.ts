@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { formatBytes } from "@reverse/utils";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -247,8 +247,8 @@ export class BinaryDiffTool implements AgentTool<typeof binaryDiffSchema, Binary
 			);
 		}
 
-		const resolvedA = resolveReadPath(pathA, this.session.cwd);
-		const resolvedB = resolveReadPath(pathB, this.session.cwd);
+		const resolvedA = await resolveReadPath(pathA, this.session.cwd);
+		const resolvedB = await resolveReadPath(pathB, this.session.cwd);
 
 		// Guard: safe rejection of identical paths
 		if (resolvedA === resolvedB) {

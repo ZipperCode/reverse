@@ -5,7 +5,7 @@ Core implementation package for the `reverse` coding agent in the `reverse` mono
 For installation, setup, provider configuration, model roles, slash commands, and full CLI reference, see:
 
 - [Monorepo README (local)](../../README.md)
-- [Monorepo README (GitHub)](https://github.com/can1357/oh-my-pi#readme)
+- [Monorepo README (GitHub)](https://github.com/can1357/reverse#readme)
 
 Package-specific references:
 
@@ -33,6 +33,14 @@ REVERSE_LANG=zh-CN reverse config --help
 ```
 
 In the interactive TUI, `/settings` allows switching languages under **Appearance** → **Display** → **Language**, and dynamically re-renders the panel immediately. Search supports bilingual matching in both Chinese and English canonical keys/labels. All internal setting keys, enum storage values, environment variable names, and JSON machine output (`reverse config list --json`) remain strictly canonical and backwards-compatible.
+
+## Bash visualization
+
+Embedded-shell calls default to Python-like **Pseudo**; switch to **Raw** for the original command. Syntax appears incrementally as the shell compiles it. Active commands retain their colors while inactive code fades; only failures get `×`. Values appear beside each variable's latest observed setter.
+
+In Tern, the toggle and menu stay in the command segment; replay controls live in the inspector. In the inspector, `v` toggles Raw/Pseudo; `c/i/d/e/u` toggle color, inline variables, idioms, effects and embedded programs; `s` splits original/Pseudo. Space plays or pauses retained execution, arrows step, `r` resets, `l` returns live, and `−/+` changes speed. Escape closes.
+
+Replay retains up to 20,000 records, 2 MiB output and 8 MiB payload; evictions are indicated. Effect badges are heuristic, not safety guarantees. Remote-script interiors are marked untraced; PTY/user-shell calls keep their plain command view.
 
 ## Memory backends
 

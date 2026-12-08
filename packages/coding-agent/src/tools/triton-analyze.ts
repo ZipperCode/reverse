@@ -19,7 +19,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import { filterEnv } from "../eval/py/runtime";
 import { resolveVmpTool } from "../extensibility/vmp-toolchain";
@@ -579,7 +579,7 @@ export class TritonAnalyzeTool implements AgentTool<typeof tritonAnalyzeSchema, 
 		}
 
 		// 严格校验 trace 文件路径
-		const resolvedTracePath = resolveReadPath(params.trace, this.session.cwd);
+		const resolvedTracePath = await resolveReadPath(params.trace, this.session.cwd);
 		if (!fs.existsSync(resolvedTracePath)) {
 			throw new ToolError(`Trace file not found: ${resolvedTracePath}`);
 		}

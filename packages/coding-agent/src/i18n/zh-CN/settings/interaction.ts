@@ -305,4 +305,59 @@ export const interactionSettingsZhCN: Record<string, SettingTranslation> = {
 		label: "额外脱敏模式",
 		description: "除 env/secrets.yml 值和内置凭据形态外，从每个流式行中额外脱敏的正则表达式",
 	},
+	"btw.inject": {
+		label: "/btw 引导注入",
+		description:
+			"向 /btw 请求引导提示时，它会在 <inject> 标签中起草一条指令并在回答中高亮；按 Alt+I (app.btw.inject) 可将其发送到主会话",
+	},
+	"composer.predictionAlternatives": {
+		label: "多条预测备选",
+		description:
+			"请求最多四条不同预测而非一条，最可能的排在最前。幽灵文本显示与当前草稿匹配的第一条；采纳后再次按 Tab 可切换下一条。同一次请求仅多返回少量输出 token",
+	},
+	"git.childRepoDiscovery": {
+		label: "发现子目录仓库",
+		description: "不在 Git 仓库中时，扫描直接子目录并采用唯一的子检出目录用于状态栏、git/PR 查询和提示上下文。",
+	},
+	"pty.notify": {
+		label: "控制台通知",
+		description: "当交互式控制台（bash `pty`）正在等待你输入时发出通知",
+	},
+	"startup.checkUpdate": {
+		label: "启动时检查更新",
+		description: "启动时检查 reverse 更新",
+	},
+	"startup.modelScopeNotice": {
+		label: "模型范围提示",
+		description:
+			"当 --models 或 enabledModels 限制了模型列表时，在启动时列出 Ctrl+P 可轮换的模型。静默启动仍会抑制该提示。",
+	},
+	"tui.vimShowCommand": {
+		label: "Vim 显示按键指令",
+		description: "在状态栏显示正在输入的 Vim 命令（类似 showcmd，如按下最后 d 前显示 15d）。即使隐藏模式指示器也显示",
+	},
+	"tui.vimStartMode": {
+		label: "Vim 初始模式",
+		description: "每个新提示框开始时进入的模式：启动时、每次发送消息后以及对话框文本框内",
+		options: {
+			insert: { label: "插入模式", description: "直接开始输入；按 Escape 进入普通模式" },
+			normal: { label: "普通模式", description: "以 Vim 命令模式启动；按 i、a、o 等键开始输入" },
+		},
+	},
+	"tui.vimYankToClipboard": {
+		label: "Vim 复制同步到剪贴板",
+		description: '每次 Vim yank 同时复制到系统剪贴板（等同于 clipboard=unnamed）。关闭时仅 "+y 和 "*y 写入剪贴板',
+	},
+	"update.auto": {
+		label: "自动更新",
+		description: "启动时在后台安装 reverse 更新；下次启动时运行新版本",
+	},
+	"update.channel": {
+		label: "更新通道",
+		description: "update 命令与启动检查更新使用的发布通道",
+		options: {
+			stable: { label: "稳定版" },
+			canary: { label: "测试版 (Canary)" },
+		},
+	},
 };

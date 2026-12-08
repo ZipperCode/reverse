@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { formatBytes, prompt } from "@reverse/utils";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -376,7 +376,7 @@ export class SqliteInspectTool implements AgentTool<typeof sqliteInspectSchema, 
 	): Promise<AgentToolResult<SqliteInspectDetails> & { details: SqliteInspectDetails }> {
 		throwIfAborted(signal);
 
-		const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+		const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 
 		let fileStat: Stats;
 		try {

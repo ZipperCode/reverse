@@ -13,7 +13,7 @@ import * as path from "node:path";
 import * as os from "node:os";
 import type { AgentTool, AgentToolResult, ToolTier, AgentToolUpdateCallback } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import instructionTraceDescription from "../prompts/tools/instruction-trace.md" with { type: "text" };
 import { fridaDependency } from "./frida";

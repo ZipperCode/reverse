@@ -1,5 +1,5 @@
 import type { AgentMessage } from "@reverse/agent";
-import { shortenEmbeddedPaths } from "@reverse/tui/render/render-utils";
+import { shortenEmbeddedPaths } from "../utils/render-utils";
 import { sanitizeText } from "@reverse/utils";
 
 /** How many trailing messages {@link resolveToolCallIntent} looks through. */

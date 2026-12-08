@@ -24,12 +24,7 @@ import {
 	readSkillRequirements,
 	type ToolRequirement,
 } from "./skill-requirements";
-import {
-	type Skill as CapabilitySkill,
-	isUserSourceEnabled,
-	loadCapability,
-	type SkillFrontmatter,
-} from "../discovery";
+import { type Skill as CapabilitySkill, loadCapability, type SkillFrontmatter } from "../discovery";
 import {
 	clearPluginRootsAndCaches,
 	compareSkillOrder,
@@ -37,14 +32,27 @@ import {
 	registeredPluginRootOf,
 	scanSkillsFromDir,
 } from "../discovery/helpers";
-import { allowsSkillTokens, SKILL_TOKEN_RE } from "@reverse/tui/prompt/skill-tokens";
+import {
+	allowsSkillTokens,
+	getSkillSlashCommandName,
+	type ParsedSkillInvocation,
+	parseSkillInvocation,
+	SKILL_TOKEN_RE,
+} from "./skill-tokens";
 import autoloadTemplate from "../prompts/skills/autoload.md" with { type: "text" };
 import userInvocationTemplate from "../prompts/skills/user-invocation.md" with { type: "text" };
 import { SKILLSHARE_PROVIDER_ID } from "../discovery/skillshare";
+import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import type { SkillPromptDetails } from "../session/messages";
 import { expandTilde } from "../tools/path-utils";
 
-export { allowsSkillTokens, SKILL_TOKEN_RE };
+export {
+	allowsSkillTokens,
+	getSkillSlashCommandName,
+	type ParsedSkillInvocation,
+	parseSkillInvocation,
+	SKILL_TOKEN_RE,
+};
 
 /** Provider id for skills loaded from `skills.customDirectories` (see `loadSkills`). */
 const CUSTOM_DIR_PROVIDER_ID = "custom";
@@ -72,6 +80,12 @@ export interface Skill {
 	 * skill is read; never used to install anything.
 	 */
 	requirements?: readonly ToolRequirement[];
+	/**
+	 * Plugin install path supplying this skill (Claude marketplace plugins).
+	 * `${CLAUDE_PLUGIN_ROOT}` / `${OMP_PLUGIN_ROOT}` in the skill's Markdown
+	 * body are substituted with it when the body is read (#20165).
+	 */
+	pluginRoot?: string;
 	/** Source metadata for display */
 	_source?: SourceMeta;
 }
@@ -96,7 +110,7 @@ export interface LoadSkillsResult {
  * Otherwise derived from the path so every other provider gets one without
  * plumbing: the directory owning `skills/` (a plugin or package root), else
  * the directory holding the skill (a custom skills root), else the provider.
- * Dotted homes (`~/.claude/skills`) are not meaningful names.
+ * Dotted homes (`.claude/skills`, `~/.agents/skills`) are not meaningful names.
  */
 function skillNamespace(skill: Pick<CapabilitySkill, "path" | "_source">): string {
 	let root = skill._source.pluginName;
@@ -289,6 +303,7 @@ export async function loadSkillsFromDir(options: LoadSkillsFromDirOptions): Prom
 			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 			source: options.source,
 			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
+			...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
 			hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
 			requirements: readSkillRequirements(capSkill.frontmatter),
 			_source: capSkill._source,
@@ -318,8 +333,6 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	const {
 		cwd = getProjectDir(),
 		enabled = true,
-		enableCodexUser = false,
-		enableClaudeUser = false,
 		enableClaudeProject = true,
 		enablePiUser = true,
 		enablePiProject = true,
@@ -327,6 +340,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 		enableAgentsProject = true,
 		customDirectories = [],
 		ignoredSkills = [],
+		manualSkills = [],
 		includeSkills = [],
 		disabledExtensions = [],
 		extensionRoots,
@@ -342,8 +356,6 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 		// — third-party CLI toggles must never silently hide them (cf. #2401). The
 		// master `enabled` flag above still gates them.
 		if (provider === MANAGED_SKILLS_PROVIDER_ID) return true;
-		if (provider === "codex" && level === "user") return enableCodexUser || isUserSourceEnabled("codex");
-		if (provider === "claude" && level === "user") return enableClaudeUser || isUserSourceEnabled("claude");
 		if (provider === "claude" && level === "project") return enableClaudeProject;
 		if (provider === "native" && level === "user") return enablePiUser;
 		if (provider === "native" && level === "project") return enablePiProject;
@@ -356,7 +368,6 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 		// discovery/claude-plugins.ts. Without this, #10666's root-level fix is
 		// re-dropped here for every user-level claude-plugins skill.
 		if (provider === "claude-plugins" && source.origin !== undefined && source.origin !== "claude") return true;
-		if (level === "user") return isUserSourceEnabled(provider);
 		return true;
 	}
 
@@ -488,6 +499,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 			source: `${capSkill._source.provider}:${capSkill.level}`,
 			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
+			...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
 			hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
 			requirements: readSkillRequirements(capSkill.frontmatter),
 			_source: capSkill._source,
@@ -532,6 +544,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 					baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 					source: "custom:user",
 					...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
+					...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
 					hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
 					requirements: readSkillRequirements(capSkill.frontmatter),
 					_source: { ...capSkill._source, providerName: "Custom" },
@@ -616,6 +629,7 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 			baseDir: capSkill.path.replace(/[\\/]SKILL\.md$/, ""),
 			source: `${capSkill._source.provider}:${capSkill.level}`,
 			...(capSkill.containRoot !== undefined && { containRoot: capSkill.containRoot }),
+			...(capSkill._source?.pluginRoot !== undefined && { pluginRoot: capSkill._source.pluginRoot }),
 			hide: capSkill.frontmatter?.hide === true || capSkill.frontmatter?.disableModelInvocation === true,
 			requirements: readSkillRequirements(capSkill.frontmatter),
 			_source: capSkill._source,
@@ -624,6 +638,15 @@ export async function loadSkills(options: LoadSkillsOptions = {}): Promise<LoadS
 	}
 
 	const skills = Array.from(skillMap.values()).filter(skill => matchesIncludePatterns(skill.name));
+	if (manualSkills.length > 0) {
+		const manualGlobs = manualSkills.map(pattern => new Bun.Glob(pattern));
+		for (const skill of skills) {
+			const rawName = admitted.get(skill.name)?.rawName ?? skill.name;
+			if (manualGlobs.some(glob => glob.match(rawName) || glob.match(skill.name))) {
+				skill.hide = true;
+			}
+		}
+	}
 	// Deterministic ordering for prompt stability (case-insensitive, then exact name, then path).
 	skills.sort((a, b) => compareSkillOrder(a.name, a.filePath, b.name, b.filePath));
 	return {
@@ -642,6 +665,12 @@ export interface SkillRediscoveryHost {
 	replaceSkills?: (skills: readonly Skill[]) => Promise<void>;
 	/** Runs `rediscover`, or joins the holder's pass already in flight, so concurrent misses share one. */
 	shareRediscovery?: (rediscover: () => Promise<readonly Skill[]>) => Promise<readonly Skill[]>;
+	/**
+	 * Rediscovers the holder's own skills for a `skill://` name its list lacks (a skill created or
+	 * installed since), rate-limited by the holder; undefined when it skips the pass. Absent for a
+	 * fixed list, which gains no new skills.
+	 */
+	rediscoverForUnknownName?: () => Promise<readonly Skill[]> | undefined;
 	/** Settings for a one-off discovery; without them a fixed list cannot be re-pointed. */
 	settings?: Settings;
 	cwd?: string;
@@ -791,74 +820,21 @@ export interface BuiltSkillPromptMessage {
 	details: SkillPromptDetails;
 }
 
-export function getSkillSlashCommandName(skill: Pick<Skill, "name">): string {
-	return `skill:${skill.name}`;
-}
-
-/**
- * Parsed `/skill:<name>` invocation: either at the start of the draft (the
- * traditional slash-command position) or as a `/skill:<name>` token embedded
- * mid-prompt. For the mid-prompt form the surrounding prose is threaded
- * through as `args` so the skill sees the full user request.
- */
-export interface ParsedSkillInvocation {
-	/** Bare skill name without the leading `skill:` prefix. */
-	name: string;
-	/** User-supplied arguments (everything outside the `/skill:<name>` token). */
-	args: string;
-	/** The draft as submitted (trimmed), token in place — drives the transcript layout. */
-	prompt: string;
-}
-
-/**
- * Detect a `/skill:<name>` invocation in a user draft.
- *
- * Returns `undefined` when the text contains no skill token. Otherwise:
- *   - Leading form (`/skill:foo bar baz`): name=`foo`, args=`bar baz`.
- *   - Mid-prompt form (`fix the bug /skill:foo focus on auth`): name=`foo`,
- *     args=`fix the bug focus on auth` — the surrounding prose collapsed
- *     into a single args string.
- *
- * Mid-prompt detection is gated by {@link allowsSkillTokens}.
- */
-export function parseSkillInvocation(text: string): ParsedSkillInvocation | undefined {
-	const trimmedStart = text.trimStart();
-	const prompt = trimmedStart.trimEnd();
-	if (trimmedStart.startsWith("/skill:")) {
-		const spaceIndex = trimmedStart.search(/\s/);
-		const name =
-			spaceIndex === -1 ? trimmedStart.slice("/skill:".length) : trimmedStart.slice("/skill:".length, spaceIndex);
-		if (!name) return undefined;
-		const args = spaceIndex === -1 ? "" : trimmedStart.slice(spaceIndex + 1).trim();
-		return { name, args, prompt };
-	}
-	if (!allowsSkillTokens(trimmedStart)) return undefined;
-	SKILL_TOKEN_RE.lastIndex = 0;
-	const match = SKILL_TOKEN_RE.exec(text);
-	if (!match) return undefined;
-	const tokenStart = match.index + match[1].length;
-	const tokenEnd = match.index + match[0].length;
-	const name = match[2];
-	const before = text.slice(0, tokenStart).trimEnd();
-	const after = text.slice(tokenEnd).trimStart();
-	const args = [before, after]
-		.filter(part => part.length > 0)
-		.join(" ")
-		.trim();
-	return { name, args, prompt };
-}
-
 export type SkillInvocationKind = "user" | "autoload";
 
 /** What the user typed around a skill token: `args` feed the template, `prompt` only the transcript. */
 export type SkillPromptInput = Pick<ParsedSkillInvocation, "args"> & Partial<Pick<ParsedSkillInvocation, "prompt">>;
 
 /** Read a skill's instruction body before rendering user-provided arguments. */
-export async function loadSkillPromptBody(skill: Pick<Skill, "filePath">): Promise<string> {
+export async function loadSkillPromptBody(skill: Pick<Skill, "filePath" | "pluginRoot">): Promise<string> {
 	const content = await Bun.file(skill.filePath).text();
 	// Only the body is used: keep HTML comments (`repair: false`) and leave YAML
 	// diagnostics to the loader, which already parsed this frontmatter.
-	return parseFrontmatter(content, { source: skill.filePath, repair: false, level: "off" }).body.trim();
+	let body = parseFrontmatter(content, { source: skill.filePath, repair: false, level: "off" }).body.trim();
+	// Claude Code parity (#20165): plugin skills resolve ${CLAUDE_PLUGIN_ROOT} /
+	// ${OMP_PLUGIN_ROOT} in the Markdown body when the content is loaded.
+	if (skill.pluginRoot !== undefined) body = substitutePluginRoot(body, skill.pluginRoot);
+	return body;
 }
 
 /** A skill's instruction body and the skill it was read from. */
@@ -934,7 +910,9 @@ export function renderSkillPromptMessage(
 	// Missing required tools are advisory context, prepended once for both the
 	// user-invoked and autoload framings. Present requirements leave the
 	// rendered message byte-identical.
-	const requirementNotice = missingRequirementNotice(checkToolRequirements(skill.requirements ?? []));
+	const required = (skill.requirements ?? []).filter(req => !req.optional);
+	const requirementNotice =
+		required.length > 0 ? missingRequirementNotice(checkToolRequirements(required)) : undefined;
 	if (requirementNotice !== undefined) message = `${requirementNotice}\n\n${message}`;
 	return {
 		message,

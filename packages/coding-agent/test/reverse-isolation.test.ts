@@ -493,11 +493,19 @@ process.stdout.write(JSON.stringify({
 			},
 		);
 
-		expect(result.skillDescriptionsDb).toBe(path.join(xdgData, "reverse", "skill-descriptions.db"));
-		expect(result.globalDaemon).toBe(path.join(xdgState, "reverse", "run", "daemons", "global", "text-predict"));
-		expect(result.commitCacheDb).toBe(path.join(xdgCache, "reverse", "cache", "commit-inference.db"));
-		expect(result.nativesDir).toBe(path.join(xdgCache, "reverse", "natives"));
-
+		if (process.platform === "linux" || process.platform === "darwin") {
+			expect(result.skillDescriptionsDb).toBe(path.join(xdgData, "reverse", "skill-descriptions.db"));
+			expect(result.globalDaemon).toBe(path.join(xdgState, "reverse", "run", "daemons", "global", "text-predict"));
+			expect(result.commitCacheDb).toBe(path.join(xdgCache, "reverse", "cache", "commit-inference.db"));
+			expect(result.nativesDir).toBe(path.join(xdgCache, "reverse", "natives"));
+		} else {
+			expect(result.skillDescriptionsDb).toBe(path.join(isolatedHome, ".reverse", "agent", "skill-descriptions.db"));
+			expect(result.globalDaemon).toBe(
+				path.join(isolatedHome, ".reverse", "run", "daemons", "global", "text-predict"),
+			);
+			expect(result.commitCacheDb).toBe(path.join(isolatedHome, ".reverse", "cache", "commit-inference.db"));
+			expect(result.nativesDir).toBe(path.join(isolatedHome, ".reverse", "natives"));
+		}
 		// None should contain other
 		expect(result.skillDescriptionsDb).not.toContain("/other/");
 		expect(result.globalDaemon).not.toContain("/other/");

@@ -2,7 +2,7 @@ import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import dotnetInspectDescription from "../prompts/tools/dotnet-inspect.md" with { type: "text" };
 import type { ToolSession } from "./index";
@@ -1070,7 +1070,7 @@ export class DotnetInspectTool implements AgentTool<typeof dotnetInspectSchema, 
 	): Promise<AgentToolResult<DotnetInspectDetails> & { details: DotnetInspectDetails }> {
 		throwIfAborted(signal);
 
-		const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+		const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 
 		let fileStat: Stats;
 		try {

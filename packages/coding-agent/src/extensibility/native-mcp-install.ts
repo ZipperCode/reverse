@@ -18,7 +18,7 @@ import { openArchive } from "@reverse/utils/ar";
 import { connectToServer, disconnectServer, listTools } from "../mcp/client";
 import { readMCPConfigFile, writeMCPConfigFile } from "../mcp/config-writer";
 import type { MCPConfigFile, MCPServerConfig, MCPServerConnection, MCPStdioServerConfig } from "../mcp/types";
-import { resolveStdioSpawnCommand } from "../mcp/transports/stdio";
+import { resolveStdioSpawnCommand } from "../mcp/host/stdio-upstream";
 
 export type NativeMcpService = "x64dbg" | "ghidra" | "radare2";
 
@@ -827,17 +827,19 @@ async function defaultExecCommand(
 
 	const cwd = options?.cwd ?? process.cwd();
 	const effectiveEnv = options?.env ? { ...process.env, ...options.env } : process.env;
-	const resolved = await resolveStdioSpawnCommand(
-		{ type: "stdio", command: cmd, args },
-		{ cwd, env: effectiveEnv, platform: process.platform },
-	);
+	const resolvedCmd = await resolveStdioSpawnCommand(cmd, args, {
+		cwd,
+		env: effectiveEnv,
+		platform: process.platform,
+	});
 	options?.signal?.throwIfAborted();
-	const child = spawn(resolved.cmd[0], resolved.cmd.slice(1), {
+	const isWinBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedCmd[0] ?? "");
+	const child = spawn(resolvedCmd[0]!, resolvedCmd.slice(1), {
 		cwd,
 		stdio: ["ignore", "pipe", "pipe"],
 		env: effectiveEnv,
-		windowsHide: resolved.windowsHide,
-		windowsVerbatimArguments: resolved.windowsVerbatimArguments,
+		windowsHide: true,
+		...(isWinBatch ? { shell: true } : {}),
 	});
 	const onAbort = () => {
 		if (!settled) {
@@ -1400,7 +1402,7 @@ export async function installNativeMcpService(
 			}
 
 			// Windows 平台可选安装受管便携 x64dbg 与 ghost_fungus 插件
-			if (process.platform === "win32") {
+			if (platform === "win32") {
 				const x64dbgDir = getX64dbgInstallDir(agentDir);
 				const x64Exe = path.join(x64dbgDir, "release", "x64", "x64dbg.exe");
 				const x32Exe = path.join(x64dbgDir, "release", "x32", "x32dbg.exe");

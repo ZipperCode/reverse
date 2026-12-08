@@ -1,15 +1,5 @@
-/**
- * `reverse plugin upgrade a@m b@m c@m` used to upgrade only the first id and
- * silently skip the rest (#16829).
- *
- * Runs the `reverse plugin` command in-process from argv against a local
- * marketplace: the pi-utils path getters are spied onto a temp tree (the
- * pattern of plugin-install-git.test.ts), and `process.exit` throws so a
- * failing handler surfaces its error instead of ending the runner.
- */
-import { afterEach, beforeEach, expect, test, vi } from "bun:test";
+import { afterEach, expect, test, vi } from "bun:test";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
 import * as path from "node:path";
 import Plugin from "@reverse/coding-agent/commands/plugin";
 import * as piUtils from "@reverse/utils";
@@ -18,9 +8,7 @@ import type { CliConfig } from "@reverse/utils/cli";
 const CLI_CONFIG: CliConfig = { bin: "reverse", version: "0.0.0-test", commands: new Map() };
 
 const plugins = ["a", "b", "c"];
-let root: string;
-let stdout: string[];
-let stderr: string[];
+const ids = plugins.map(name => `${name}@m`);
 
 async function writeMarketplace(marketplace: string, version: string): Promise<void> {
 	for (const name of plugins) {
@@ -38,60 +26,51 @@ async function writeMarketplace(marketplace: string, version: string): Promise<v
 	);
 }
 
-/** Run `reverse plugin <argv>`; returns what it printed to stdout. */
-async function reverse(...argv: string[]): Promise<string> {
-	stdout.length = 0;
-	stderr.length = 0;
-	try {
-		await new Plugin(argv, CLI_CONFIG).run();
-	} catch (err) {
-		throw new Error(`reverse plugin ${argv.join(" ")} failed: ${err}\n${stderr.join("\n")}`);
-	}
-	return stdout.join("\n");
-}
+afterEach(() => vi.restoreAllMocks());
 
-beforeEach(async () => {
-	root = await fs.mkdtemp(path.join(os.tmpdir(), "reverse-plugin-upgrade-"));
-	stdout = [];
-	stderr = [];
-	vi.spyOn(piUtils, "getPluginsDir").mockReturnValue(path.join(root, "plugins"));
-	vi.spyOn(piUtils, "getPluginsNodeModules").mockReturnValue(path.join(root, "plugins", "node_modules"));
-	vi.spyOn(piUtils, "getPluginsPackageJson").mockReturnValue(path.join(root, "plugins", "package.json"));
-	vi.spyOn(piUtils, "getPluginsLockfile").mockReturnValue(path.join(root, "plugins", "reverse-plugins.lock.json"));
-	vi.spyOn(piUtils, "getMarketplacesRegistryPath").mockReturnValue(path.join(root, "marketplaces.json"));
-	vi.spyOn(piUtils, "getProjectDir").mockReturnValue(path.join(root, "project"));
+test("plugin upgrade applies every explicit target (#16829)", async () => {
+	using dir = piUtils.TempDir.createSync("@reverse-plugin-upgrade-");
+	const project = dir.join("project");
+	const stdout: string[] = [];
+	const stderr: string[] = [];
+	vi.spyOn(piUtils, "getPluginsDir").mockReturnValue(dir.join("plugins"));
+	vi.spyOn(piUtils, "getPluginsNodeModules").mockReturnValue(dir.join("plugins", "node_modules"));
+	vi.spyOn(piUtils, "getPluginsPackageJson").mockReturnValue(dir.join("plugins", "package.json"));
+	vi.spyOn(piUtils, "getPluginsLockfile").mockReturnValue(dir.join("plugins", "reverse-plugins.lock.json"));
+	vi.spyOn(piUtils, "getMarketplacesRegistryPath").mockReturnValue(dir.join("marketplaces.json"));
+	vi.spyOn(piUtils, "getProjectDir").mockReturnValue(project);
 	vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => void stdout.push(args.map(String).join(" ")));
 	vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void stderr.push(args.map(String).join(" ")));
 	vi.spyOn(process, "exit").mockImplementation(code => {
 		throw new Error(`process.exit(${code})`);
 	});
-});
 
-afterEach(async () => {
-	vi.restoreAllMocks();
-	await fs.rm(root, { recursive: true, force: true });
-});
+	async function reverse(...args: string[]): Promise<string> {
+		stdout.length = 0;
+		stderr.length = 0;
+		try {
+			await new Plugin(args, CLI_CONFIG).run();
+		} catch (error) {
+			throw new Error(`reverse plugin ${args.join(" ")}: ${stderr.join(" ")}`, { cause: error });
+		}
+		return stdout.join(" ");
+	}
 
-test("plugin upgrade applies every explicit target instead of silently skipping later IDs", async () => {
-	const marketplace = path.join(root, "marketplace");
-	await fs.mkdir(path.join(root, "project"), { recursive: true });
+	const marketplace = dir.join("marketplace");
+	await fs.mkdir(project);
 	await writeMarketplace(marketplace, "1.0.0");
 
 	await reverse("marketplace", "add", marketplace);
-	for (const name of plugins) await reverse("install", `${name}@m`);
+	for (const id of ids) await reverse("install", id);
 
 	await writeMarketplace(marketplace, "1.0.1");
 	await reverse("marketplace", "update", "m");
-	await reverse("upgrade", "a@m", "b@m", "c@m");
+	await reverse("upgrade", ...ids);
 
 	const installed = JSON.parse(await reverse("list", "--json"));
 	expect(
 		installed.marketplace
 			.map((item: { id: string; entries: { version: string }[] }) => [item.id, item.entries[0]?.version])
 			.sort(),
-	).toEqual([
-		["a@m", "1.0.1"],
-		["b@m", "1.0.1"],
-		["c@m", "1.0.1"],
-	]);
+	).toEqual(ids.map(id => [id, "1.0.1"]));
 });

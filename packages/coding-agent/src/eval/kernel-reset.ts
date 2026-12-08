@@ -1,4 +1,4 @@
-import type { EvalStatusEvent } from "@reverse/tui/tools/eval";
+import type { EvalStatusEvent } from "../tools/details/eval";
 
 export type KernelLanguage = "python" | "js";
 

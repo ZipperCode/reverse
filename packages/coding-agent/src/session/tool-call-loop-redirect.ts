@@ -4,6 +4,7 @@ import type {
 } from "@reverse/ai/utils/tool-call-loop-guard";
 import { prompt } from "@reverse/utils";
 import toolCallLoopRedirectTemplate from "../prompts/system/tool-call-loop-redirect.md" with { type: "text" };
+import unresolvedToolCallLoopRedirectTemplate from "../prompts/system/unresolved-tool-call-loop-redirect.md" with { type: "text" };
 
 export const TOOL_CALL_LOOP_REDIRECT_TYPE = "tool-call-loop-redirect";
 /** Custom message type for a deterministic dispatch failure loop (not an identical-args loop). */
@@ -11,6 +12,7 @@ export const TOOL_CALL_LOOP_DISPATCH_FAILURE_REDIRECT_TYPE = "tool-call-loop-dis
 
 /** Structured record of the loop a redirect was issued for. */
 export interface ToolCallLoopRedirectDetails {
+	kind: RepeatedToolCallDetection["kind"];
 	toolName: string;
 	count: number;
 	argumentsSummary: string;
@@ -25,7 +27,9 @@ export interface ToolCallLoopRedirectDetails {
  * the default converter that keeps only LLM-native roles).
  */
 export function renderToolCallLoopRedirect(detection: RepeatedToolCallDetection): string {
-	return prompt.render(toolCallLoopRedirectTemplate, {
+	const template =
+		detection.kind === "unresolved_tool_call" ? unresolvedToolCallLoopRedirectTemplate : toolCallLoopRedirectTemplate;
+	return prompt.render(template, {
 		tool_name: detection.toolName,
 		count: detection.count,
 		arguments_summary: detection.argumentsSummary,
@@ -35,6 +39,7 @@ export function renderToolCallLoopRedirect(detection: RepeatedToolCallDetection)
 
 export function toolCallLoopRedirectDetails(detection: RepeatedToolCallDetection): ToolCallLoopRedirectDetails {
 	return {
+		kind: detection.kind,
 		toolName: detection.toolName,
 		count: detection.count,
 		argumentsSummary: detection.argumentsSummary,

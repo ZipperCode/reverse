@@ -22,7 +22,7 @@ function createTestSession(cwd: string, options: { mnemopi?: boolean } = {}): To
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		getMnemopiSessionState: options.mnemopi
 			? () =>
 					({

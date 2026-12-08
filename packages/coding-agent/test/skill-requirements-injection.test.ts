@@ -72,11 +72,11 @@ describe("skill dependency notice injection", () => {
 
 		const handler = new SkillProtocolHandler();
 		const instruction = await handler.resolve(parseInternalUrl("skill://protocol-dep"), { skills: [skill] });
-		expect(instruction.content.startsWith("[Missing tool dependencies:")).toBe(true);
+		expect(String(instruction.content).startsWith("[Missing tool dependencies:")).toBe(true);
 
 		// The explicit instruction-file spelling must not bypass the notice.
 		const alias = await handler.resolve(parseInternalUrl("skill://protocol-dep/SKILL.md"), { skills: [skill] });
-		expect(alias.content.startsWith("[Missing tool dependencies:")).toBe(true);
+		expect(String(alias.content).startsWith("[Missing tool dependencies:")).toBe(true);
 
 		const subpath = await handler.resolve(parseInternalUrl("skill://protocol-dep/references/notes.md"), {
 			skills: [skill],
@@ -97,8 +97,6 @@ describe("skill dependency notice injection", () => {
 		const { skills } = await loadSkills({
 			cwd: root,
 			customDirectories: [root],
-			enableCodexUser: false,
-			enableClaudeUser: false,
 			enableClaudeProject: false,
 			enablePiUser: false,
 			enablePiProject: false,
@@ -185,7 +183,7 @@ describe("skill dependency notice injection", () => {
 			const instruction = await new SkillProtocolHandler().resolve(parseInternalUrl("skill://present-dep"), {
 				skills: [skill],
 			});
-			expect(instruction.content.startsWith("[Missing tool dependencies:")).toBe(false);
+			expect(String(instruction.content).startsWith("[Missing tool dependencies:")).toBe(false);
 		} finally {
 			restoreEnvValue("PATH", originalPath);
 		}

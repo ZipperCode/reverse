@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { getReverseWorkflowProjectDir, isEnoent } from "@reverse/utils";
 import { withFileLock } from "@reverse/utils/file-lock";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { replaceFileAtomically } from "../utils/atomic-file";
 import {
 	type ReverseWorkflowRecord,

@@ -238,7 +238,9 @@ export async function upsertReplicationItems(
 			target,
 			title,
 			description: input.description !== undefined ? redactSecrets(input.description.trim()) : existing?.description,
-			required_cases: input.required_cases ? normalizeCases(input.required_cases) : (existing?.required_cases ?? ["happy_path"]),
+			required_cases: input.required_cases
+				? normalizeCases(input.required_cases)
+				: (existing?.required_cases ?? ["happy_path"]),
 			min_assurance: input.min_assurance ?? existing?.min_assurance ?? defaultMinAssurance(input.layer),
 			required_artifacts:
 				input.required_artifacts !== undefined
@@ -436,7 +438,9 @@ function classifyEvidenceToLayer(record: EvidenceRecord): BlueprintLayer {
 		sourceTool.includes("pcap") ||
 		sourceTool.includes("algorithm") ||
 		sourceTool.includes("format") ||
-		tags.some(t => ["api", "http", "protocol", "ipc", "ws", "websocket", "crypto", "sign", "auth", "jni"].includes(t)) ||
+		tags.some(t =>
+			["api", "http", "protocol", "ipc", "ws", "websocket", "crypto", "sign", "auth", "jni"].includes(t),
+		) ||
 		/\b(api|endpoint|http|https|websocket|ipc|rpc|jni|sign|signature|encrypt|token|header|payload)\b/.test(text)
 	) {
 		return "interface_contract";
@@ -995,7 +999,8 @@ export async function exportReplicationBlueprint(options: ExportBlueprintOptions
 	const fileEntries: ReverseWorkspaceFileEntry[] = [];
 
 	const writeTrackedFile = async (relPath: string, content: string) => {
-		const bounded = content.length > MAX_REPORT_CHARS ? `${content.slice(0, MAX_REPORT_CHARS)}\n\n...[truncated]\n` : content;
+		const bounded =
+			content.length > MAX_REPORT_CHARS ? `${content.slice(0, MAX_REPORT_CHARS)}\n\n...[truncated]\n` : content;
 		const fullPath = assertWithinPath(blueprintDir, relPath);
 		await atomicWriteFile(fullPath, bounded);
 		createdFiles.push(relPath);
@@ -1133,9 +1138,15 @@ export async function exportReplicationBlueprint(options: ExportBlueprintOptions
 				};
 			});
 
-	await writeTrackedFile("interfaces/endpoints.json", deterministicJsonStringify(buildLayerEntries("interface_contract")));
+	await writeTrackedFile(
+		"interfaces/endpoints.json",
+		deterministicJsonStringify(buildLayerEntries("interface_contract")),
+	);
 	await writeTrackedFile("ui/surfaces.json", deterministicJsonStringify(buildLayerEntries("ui_surface")));
-	await writeTrackedFile("persistence/storage.json", deterministicJsonStringify(buildLayerEntries("persistence_effect")));
+	await writeTrackedFile(
+		"persistence/storage.json",
+		deterministicJsonStringify(buildLayerEntries("persistence_effect")),
+	);
 
 	// Write per-feature Markdown dossiers
 	const itemsByFeature = new Map<string, ReplicationSpecItem[]>();

@@ -54,7 +54,7 @@ function createHarnessSession(cwd: string, branchEntries: SessionEntry[] = []): 
 		getSessionFile: () => path.join(cwd, "session.jsonl"),
 		getSessionId: () => "session-prerequisite-constraint-test",
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": true }),
+		settings: Settings.isolated({ "tools.commands": true }),
 		getPlanModeState: () => ({ enabled: false, planFilePath: path.join(cwd, "PLAN.md") }),
 		sessionManager,
 		toolRegistry,
@@ -825,7 +825,10 @@ describe("Explicit handoff prerequisite constraints (#17)", () => {
 			// Real site-packages mutation invalidates the fingerprint, so the next check probes fresh.
 			const sitePackages = child_process.spawnSync(
 				venvPython,
-				["-c", "import site; print(site.getsitepackages()[0])"],
+				[
+					"-c",
+					"import site; ps = site.getsitepackages(); print(next((p for p in ps if p.endswith('site-packages')), ps[-1]))",
+				],
 				{ encoding: "utf8", timeout: 5000 },
 			);
 			expect(sitePackages.status).toBe(0);

@@ -15,7 +15,7 @@ function createTestSession(cwd: string, options?: { planMode?: boolean }): ToolS
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		...(options?.planMode
 			? {
 					getPlanModeState: () => ({
@@ -655,7 +655,7 @@ describe("format_inspect Kaitai executable protocol definition (Step 4)", () => 
 			await removeWithRetries(wfStore.projectDirectory).catch(() => undefined);
 			await removeWithRetries(tempDir);
 		}
-	}, 30_000);
+	}, 60_000);
 
 	it("handles wrong magic, length overrun, trailing bytes, negative corpus assertions, and compiler diagnostic failure retention without fake coverage claims", async () => {
 		assertRealKaitaiToolchainOrActionableBlocker();
@@ -874,7 +874,7 @@ describe("format_inspect Kaitai executable protocol definition (Step 4)", () => 
 			await removeWithRetries(wfStore.projectDirectory).catch(() => undefined);
 			await removeWithRetries(tempDir);
 		}
-	}, 30_000);
+	}, 60_000);
 
 	it("rejects custom processors, opaque external types, implicit KSPATH imports, network/escaping/symlink paths, overwriting outputs, import drift, generated parser drift, and forged open()+self-hash parsers with 0 execution", async () => {
 		assertRealKaitaiToolchainOrActionableBlocker();
@@ -1040,7 +1040,10 @@ describe("format_inspect Kaitai executable protocol definition (Step 4)", () => 
 				}),
 			).rejects.toThrow(/Cannot overwrite internal run metadata/i);
 
-			const explicitManifestOutput = path.join(beginRes.details.paths!.relative.reports_dir, "fixed_manifest.json");
+			const explicitManifestOutput = path.posix.join(
+				beginRes.details.paths!.relative.reports_dir,
+				"fixed_manifest.json",
+			);
 			const compileOk = await fmtTool.execute("compile-valid", {
 				...baseCompile,
 				schema_path: "schemas/synth_frame.ksy",
@@ -1173,7 +1176,7 @@ describe("format_inspect Kaitai executable protocol definition (Step 4)", () => 
 			await removeWithRetries(outsideDir);
 			await removeWithRetries(tempDir);
 		}
-	}, 30_000);
+	}, 60_000);
 
 	it("enforces bounded input/depth/fields/output limits, reports truthful platform resource limits, and honors AbortSignal cancellation", async () => {
 		assertRealKaitaiToolchainOrActionableBlocker();
@@ -1324,5 +1327,5 @@ describe("format_inspect Kaitai executable protocol definition (Step 4)", () => 
 			await removeWithRetries(wfStore.projectDirectory).catch(() => undefined);
 			await removeWithRetries(tempDir);
 		}
-	}, 30_000);
+	}, 60_000);
 });

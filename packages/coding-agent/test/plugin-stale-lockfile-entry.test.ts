@@ -1,107 +1,40 @@
 import { afterEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
 import { clearClaudePluginRootsCache } from "@reverse/coding-agent/discovery/helpers";
 import { getEnabledPlugins } from "@reverse/coding-agent/extensibility/plugins/loader";
-import { CONFIG_DIR_NAME, removeWithRetries } from "@reverse/utils";
+import { TempDir } from "@reverse/utils";
+import { declarePlugins, installPlugins, lockPlugins, pluginPackage } from "./helpers/Ucodingagen30";
 
-const tempRoots: string[] = [];
+afterEach(clearClaudePluginRootsCache);
 
-afterEach(async () => {
-	clearClaudePluginRootsCache();
-	for (const root of tempRoots.splice(0)) {
-		await removeWithRetries(root);
-	}
-});
-
-async function writeJson(filePath: string, value: unknown): Promise<void> {
-	await Bun.write(filePath, `${JSON.stringify(value)}\n`);
-}
-
-// Regression: a package removed from the plugins package.json outside
-// `reverse plugin remove` leaves its lockfile entry and (because bun install
-// never prunes undeclared directories) its node_modules tree behind. The
-// loader must not load that orphan — doing so double-loads its extensions
-// (every envoy message was delivered twice). Lockfile-only entries are
-// legitimate only as symlinks (`reverse plugin link`, marketplace runtime
-// registration), which must keep loading.
-test("stale lockfile-only directory plugin is skipped while declared and linked plugins load", async () => {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "reverse-plugin-stale-"));
-	tempRoots.push(root);
-	const home = path.join(root, "home");
-	const cwd = path.join(root, "project");
-	const pluginsDir = path.join(home, CONFIG_DIR_NAME, "plugins");
-	const nodeModules = path.join(pluginsDir, "node_modules");
-	await fs.mkdir(cwd, { recursive: true });
-
-	// Declared dependency backed by a real directory: loads.
-	const declaredDir = path.join(nodeModules, "declared-plugin");
-	await fs.mkdir(declaredDir, { recursive: true });
-	await writeJson(path.join(declaredDir, "package.json"), {
-		name: "declared-plugin",
-		version: "1.0.0",
-		reverse: { extensions: ["ext.ts"] },
-	});
-
-	// Lockfile-only entry backed by a real directory: the stale orphan; must be skipped.
-	const staleDir = path.join(nodeModules, "stale-plugin");
-	await fs.mkdir(staleDir, { recursive: true });
-	await writeJson(path.join(staleDir, "package.json"), {
-		name: "stale-plugin",
-		version: "0.1.0",
-		reverse: { extensions: ["ext.ts"] },
-	});
-
-	// Lockfile-only entry backed by a symlink (reverse plugin link): loads.
-	const linkedSource = path.join(root, "linked-plugin-src");
-	await fs.mkdir(linkedSource, { recursive: true });
-	await writeJson(path.join(linkedSource, "package.json"), {
-		name: "linked-plugin",
-		version: "0.2.0",
-		reverse: { extensions: ["ext.ts"] },
-	});
-	await fs.symlink(linkedSource, path.join(nodeModules, "linked-plugin"));
-
-	await writeJson(path.join(pluginsDir, "package.json"), {
-		dependencies: { "declared-plugin": "1.0.0" },
-	});
-	await writeJson(path.join(pluginsDir, "reverse-plugins.lock.json"), {
-		plugins: {
-			"declared-plugin": { version: "1.0.0", enabled: true, enabledFeatures: null },
-			"stale-plugin": { version: "0.1.0", enabled: true, enabledFeatures: null },
-			"linked-plugin": { version: "0.2.0", enabled: true, enabledFeatures: null },
-		},
-		settings: {},
-	});
+test("skips stale lockfile-only directories but keeps declared and symlinked plugins", async () => {
+	using dir = TempDir.createSync("@reverse-plugin-stale-");
+	const home = dir.join("home");
+	const cwd = dir.join("project");
+	const root = dir.join("home", ".reverse", "plugins");
+	const linked = dir.join("linked-source");
+	await fs.mkdir(cwd);
+	await installPlugins(root, "declared-plugin", "stale-plugin");
+	await pluginPackage(linked, "linked-plugin");
+	await fs.symlink(
+		linked,
+		dir.join("home", ".reverse", "plugins", "node_modules", "linked-plugin"),
+		process.platform === "win32" ? "junction" : undefined,
+	);
+	await declarePlugins(root, "declared-plugin");
+	await lockPlugins(root, "declared-plugin", "stale-plugin", "linked-plugin");
 
 	const plugins = await getEnabledPlugins(cwd, { home });
-	const names = plugins.map(plugin => plugin.name).sort();
-
-	expect(names).toEqual(["declared-plugin", "linked-plugin"]);
+	expect(plugins.map(plugin => plugin.name).sort()).toEqual(["declared-plugin", "linked-plugin"]);
 });
 
-test("manifest-less project roots retain lockfile-only directory plugins", async () => {
-	const root = await fs.mkdtemp(path.join(os.tmpdir(), "reverse-project-plugin-"));
-	tempRoots.push(root);
-	const home = path.join(root, "home");
-	const cwd = path.join(root, "project");
-	const pluginsDir = path.join(cwd, CONFIG_DIR_NAME, "plugins");
-	const installedDir = path.join(pluginsDir, "node_modules", "project-plugin");
-	await fs.mkdir(installedDir, { recursive: true });
-	await writeJson(path.join(installedDir, "package.json"), {
-		name: "project-plugin",
-		version: "1.0.0",
-		reverse: { extensions: ["ext.ts"] },
-	});
-	await writeJson(path.join(pluginsDir, "reverse-plugins.lock.json"), {
-		plugins: {
-			"project-plugin": { version: "1.0.0", enabled: true, enabledFeatures: null },
-		},
-		settings: {},
-	});
+test("keeps lockfile-only directory plugins when the project has no manifest", async () => {
+	using dir = TempDir.createSync("@reverse-project-plugin-");
+	const cwd = dir.join("project");
+	const root = dir.join("project", ".reverse", "plugins");
+	await installPlugins(root, "project-plugin");
+	await lockPlugins(root, "project-plugin");
 
-	const plugins = await getEnabledPlugins(cwd, { home });
-
+	const plugins = await getEnabledPlugins(cwd, { home: dir.join("home") });
 	expect(plugins.map(plugin => [plugin.name, plugin.scope])).toContainEqual(["project-plugin", "project"]);
 });

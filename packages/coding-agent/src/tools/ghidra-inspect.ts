@@ -6,7 +6,7 @@ import * as path from "node:path";
 import type { Stats } from "node:fs";
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import ghidraInspectDescription from "../prompts/tools/ghidra-inspect.md" with { type: "text" };
 import reverseGhidraScriptSource from "./reverse-ghidra-inspect.java" with { type: "text" };
@@ -534,7 +534,7 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 	): Promise<AgentToolResult<GhidraInspectDetails> & { details: GhidraInspectDetails }> {
 		throwIfAborted(signal);
 
-		const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+		const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 
 		let fileStat: Stats;
 		try {
@@ -592,7 +592,7 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 
 			let rawEvents: unknown = params.events;
 			if (!rawEvents && params.events_path) {
-				const resolvedEventsPath = resolveReadPath(params.events_path, this.session.cwd);
+				const resolvedEventsPath = await resolveReadPath(params.events_path, this.session.cwd);
 				try {
 					const eventsJson = await fs.readFile(resolvedEventsPath, "utf8");
 					rawEvents = JSON.parse(eventsJson);

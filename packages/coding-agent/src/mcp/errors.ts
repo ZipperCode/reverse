@@ -28,6 +28,7 @@ interface MCPTransportErrorOptions {
 	code?: string | number;
 	data?: string;
 	traceId?: string;
+	rpc?: JsonRpcError;
 	cause?: unknown;
 	phase?: string;
 	signal?: string;
@@ -73,6 +74,13 @@ export class MCPTransportError extends Error {
 	readonly stderr: string | undefined;
 	/** Subprocess command that failed. */
 	readonly command: string | undefined;
+	/**
+	 * The server's JSON-RPC error as received, for {@link createMCPJsonRpcError}
+	 * failures. The MCP host forwards it to sessions unchanged: `data` drives
+	 * protocol decisions (`supported` versions, required capabilities) that the
+	 * redacted {@link data} string cannot.
+	 */
+	readonly rpc: JsonRpcError | undefined;
 
 	constructor(options: MCPTransportErrorOptions) {
 		super(
@@ -91,6 +99,7 @@ export class MCPTransportError extends Error {
 		this.signal = options.signal;
 		this.stderr = options.stderr ? sanitizeDiagnosticTail(options.stderr, MAX_DATA_CHARS) : undefined;
 		this.command = options.command ? sanitizeCommandString(options.command) : undefined;
+		this.rpc = options.rpc;
 	}
 }
 
@@ -110,6 +119,7 @@ export function nonRetryableMCPTransportError(error: MCPTransportError): MCPTran
 		signal: error.signal,
 		stderr: error.stderr,
 		command: error.command,
+		rpc: error.rpc,
 		cause: error,
 	});
 }
@@ -354,6 +364,7 @@ export function createMCPJsonRpcError(
 		code: error.code,
 		data: serializeData(error.data),
 		traceId: safeTraceId(traceId) ?? findTraceId(error.data),
+		rpc: error,
 	});
 }
 
@@ -487,7 +498,7 @@ function nextStep(error: MCPTransportError): string {
 		case "connect":
 			return "Check that the MCP server is running and reachable, then retry.";
 		case "timeout":
-			return "Check server health or increase the MCP timeout; the request outcome is unknown.";
+			return "Raise this server's `timeout` (ms) in its MCP config or set OMP_MCP_TIMEOUT_MS; the request outcome is unknown.";
 		case "eof":
 		case "reset":
 			return error.transport === "stdio"

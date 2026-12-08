@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import dexPatchDescription from "../prompts/tools/dex-patch.md" with { type: "text" };
 import type { ToolSession } from "./index";
@@ -331,7 +331,7 @@ export class DexPatchTool implements AgentTool<typeof dexPatchSchema, DexPatchDe
 			throw new ToolError("Missing required parameter 'path' (or alias 'target')");
 		}
 
-		const resolvedInput = resolveReadPath(targetPath, this.session.cwd);
+		const resolvedInput = await resolveReadPath(targetPath, this.session.cwd);
 		if (!fs.existsSync(resolvedInput)) {
 			throw new ToolError(`Target file not found: ${resolvedInput}`);
 		}

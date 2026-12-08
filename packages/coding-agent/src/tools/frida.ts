@@ -14,7 +14,7 @@ import {
 } from "../extensibility/skill-requirements";
 import { SKILL_TOOL_CATALOG, type SkillToolPlatform } from "../extensibility/skill-tool-catalog";
 import type { ToolSession } from "./index";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import { buildJniTraceScript, ALL_JNI_APIS, type JniTraceOptions } from "./jnitrace-helper";
 export { buildJniTraceScript, ALL_JNI_APIS, type JniTraceOptions };

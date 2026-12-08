@@ -11,7 +11,7 @@ import { runSetupCommand, type SetupCommandArgs, type SetupComponent } from "../
 import { getAllLocalizedPanels, SETUP_PANEL_KEYS } from "../cli/setup-panels";
 import { getEffectiveLocale, loadEffectiveSettings } from "../config/persisted-locale";
 import { runRootCommand } from "../main";
-import { initTheme } from "@reverse/tui/theme";
+import { initTheme } from "../ui/theme/service";
 
 const COMPONENTS: SetupComponent[] = [...SETUP_PANEL_KEYS];
 
@@ -176,7 +176,7 @@ export default class Setup extends Command {
 				tool: flags.tool,
 			},
 		};
-		await initTheme();
+		initTheme();
 		await runSetupCommand(cmd);
 	}
 }

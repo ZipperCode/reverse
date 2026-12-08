@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, ToolApprovalDecision } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { getProjectDir, prompt } from "@reverse/utils";
 import { EvidenceStore } from "../evidence/store";
 import { checkToolRequirements, type SkillRequirementWhich } from "../extensibility/skill-requirements";
@@ -119,7 +119,9 @@ const uiSurfaceCaptureSchema = type({
 	"max_states?": type("number.integer").describe(
 		"Maximum interactive triggers to expand in capture_web_states (default 12, max 30)",
 	),
-	"settle_ms?": type("number.integer").describe("Wait time in ms after viewport resize or trigger click (default 350)"),
+	"settle_ms?": type("number.integer").describe(
+		"Wait time in ms after viewport resize or trigger click (default 350)",
+	),
 	// Desktop options
 	"app?": type("string").describe("Target desktop application name (for capture_desktop)"),
 	"title?": type("string").describe("Target desktop window title substring/exact match (for capture_desktop)"),
@@ -130,7 +132,9 @@ const uiSurfaceCaptureSchema = type({
 	// Evidence & Ledger integration
 	"feature?": type("string").describe("Optional business feature slug tagged on EvidenceStore fact"),
 	"record_evidence?": type("boolean").describe("Record a Fact entry in EvidenceStore (default true)"),
-	"bind_item_id?": type("string").describe("Optional replication_ledger item_id to bind captured evidence & artifacts to"),
+	"bind_item_id?": type("string").describe(
+		"Optional replication_ledger item_id to bind captured evidence & artifacts to",
+	),
 	"case_kind?": type
 		.enumerated("happy_path", "error_or_deny", "edge_or_empty", "state_transition")
 		.describe("Scenario case_kind when bind_item_id is supplied (default 'happy_path')"),
@@ -572,9 +576,7 @@ function parseAdbDevices(raw: string): Array<{ serial: string; state: string }> 
 	return out;
 }
 
-export class UiSurfaceCaptureTool
-	implements AgentTool<typeof uiSurfaceCaptureSchema, UiSurfaceCaptureDetails>
-{
+export class UiSurfaceCaptureTool implements AgentTool<typeof uiSurfaceCaptureSchema, UiSurfaceCaptureDetails> {
 	readonly name = "ui_surface_capture";
 	readonly label = "UI Surface & State Capture";
 	readonly summary =
@@ -628,7 +630,12 @@ export class UiSurfaceCaptureTool
 		const createdFiles: string[] = [];
 		const artifacts: ReplicationArtifactAttachment[] = [];
 
-		const writeJson = async (relName: string, data: unknown, kind?: ReplicationArtifactAttachment["kind"], note?: string) => {
+		const writeJson = async (
+			relName: string,
+			data: unknown,
+			kind?: ReplicationArtifactAttachment["kind"],
+			note?: string,
+		) => {
 			const dest = assertWithinPath(outputDir, relName);
 			await atomicWriteFile(dest, deterministicJsonStringify(data));
 			const projRel = path.relative(projectDir, dest);
@@ -658,7 +665,11 @@ export class UiSurfaceCaptureTool
 			}
 		};
 
-		const recordAndBind = async (locator: string, title: string, content: string): Promise<{ evidenceId?: string; boundItemId?: string }> => {
+		const recordAndBind = async (
+			locator: string,
+			title: string,
+			content: string,
+		): Promise<{ evidenceId?: string; boundItemId?: string }> => {
 			if (params.record_evidence === false) {
 				return {};
 			}
@@ -766,7 +777,17 @@ export class UiSurfaceCaptureTool
 					}
 
 					await writeJson("tokens.json", primaryTokens, "schema", "Extracted CSS design tokens");
-					await writeJson("layout.json", { url: payload?.url ?? params.url, title: payload?.title, layouts: layoutsByWidth, assets: primaryAssets }, "ui_tree", "DOM landmarks, controls, forms, links, and assets");
+					await writeJson(
+						"layout.json",
+						{
+							url: payload?.url ?? params.url,
+							title: payload?.title,
+							layouts: layoutsByWidth,
+							assets: primaryAssets,
+						},
+						"ui_tree",
+						"DOM landmarks, controls, forms, links, and assets",
+					);
 					await writeJson("capture.json", {
 						surface_id: surfaceId,
 						mode: "web",
@@ -821,7 +842,10 @@ export class UiSurfaceCaptureTool
 					} else if (!this.browserRunner.getTab(tabName)) {
 						throw new ToolError(`Browser tab '${tabName}' is not open; supply 'url' or open a tab first.`);
 					}
-					const maxStates = Math.max(1, Math.min(MAX_WEB_STATES, Math.round(params.max_states ?? DEFAULT_MAX_STATES)));
+					const maxStates = Math.max(
+						1,
+						Math.min(MAX_WEB_STATES, Math.round(params.max_states ?? DEFAULT_MAX_STATES)),
+					);
 					const settleMs = Math.max(0, Math.min(5000, Math.round(params.settle_ms ?? DEFAULT_SETTLE_MS)));
 
 					const runRes = await this.browserRunner.runInTab(tabName, {
@@ -929,7 +953,11 @@ export class UiSurfaceCaptureTool
 						createdFiles.push(shotRel);
 						artifacts.push({ path: shotRel, kind: "screenshot", note: "Desktop window screenshot" });
 					} else {
-						shotRel = await copyScreenshotIfPresent(desktopRes.screenshotPath, "window.png", "Desktop window screenshot");
+						shotRel = await copyScreenshotIfPresent(
+							desktopRes.screenshotPath,
+							"window.png",
+							"Desktop window screenshot",
+						);
 					}
 
 					const rawAx = desktopRes.axTree ?? "";
@@ -1012,7 +1040,9 @@ export class UiSurfaceCaptureTool
 							maxBytes: 64 * 1024,
 							signal,
 						});
-						const online = parseAdbDevices(Buffer.from(devRes.stdout).toString("utf8")).filter(d => d.state === "device");
+						const online = parseAdbDevices(Buffer.from(devRes.stdout).toString("utf8")).filter(
+							d => d.state === "device",
+						);
 						if (online.length === 0) {
 							throw new ToolError("No online Android device attached. Connect a device or specify 'serial'.");
 						}

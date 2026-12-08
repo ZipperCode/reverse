@@ -4,7 +4,6 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { deflateSync } from "node:zlib";
 import { Settings } from "@reverse/coding-agent/config/settings";
-import type { ToolSession } from "@reverse/coding-agent/tools";
 import {
 	acquireBrowser,
 	type BrowserHandle,
@@ -16,6 +15,7 @@ import { releaseAllTabs } from "@reverse/coding-agent/tools/browser/tab-supervis
 import { renderPdfPageScreenshot } from "@reverse/coding-agent/tools/read-pdf";
 import { removeWithRetries } from "@reverse/utils";
 import { chromiumAvailable } from "./chromium-probe";
+import { toolSession } from "../helpers/ucodingagen7";
 
 const CHROMIUM_AVAILABLE = await chromiumAvailable();
 // Before the fix each page came back blank about half the time, so eight
@@ -125,13 +125,10 @@ describe.skipIf(!CHROMIUM_AVAILABLE)("PDF page screenshots in Chromium", () => {
 		async () => {
 			const pdfPath = path.join(testDir, "scan.pdf");
 			await fs.writeFile(pdfPath, imageOnlyPdf());
-			const session = {
-				cwd: testDir,
-				hasUI: false,
-				getSessionFile: () => null,
+			const session = toolSession(testDir, {
 				getSessionSpawns: () => "*",
 				settings: Settings.isolated({ "browser.headless": true, "browser.cmux": false, "browser.tern": false }),
-			} as ToolSession;
+			});
 			// Production renders on the long-lived project-shared Chromium; under `bun test` the
 			// registry launches a process-local one instead and closes it once its last tab goes.
 			// Hold it so each render opens its own tab on a running browser, as in production,

@@ -6,55 +6,12 @@
  * `===== info =====`); all render as discrete highlighted cells. When the result
  * carries typed per-cell details, each cell's output is interleaved beneath its code.
  */
-import { Marked } from "@reverse/utils/marked";
-import { type ReactNode, useMemo } from "react";
+import { splitAroundViews } from "@reverse/utils/view-split";
+import type { ReactNode } from "react";
+import { Markdown } from "../../components/transcript/Markdown";
 import { Badges, CodeBlock, InvalidArg, Note, Output, ResultImages, ResultText } from "../parts";
 import type { ToolRenderer, ToolRenderProps } from "../types";
 import { argsDigest, detailsRecord, isRecord, normalizeWs, num, str, truncate } from "../util";
-
-const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-
-function escapeHtml(text: string): string {
-	return text.replace(/[&<>"']/g, char => HTML_ESCAPES[char]);
-}
-
-function safeMarkdownUrl(href: string, image = false): string | null {
-	const value = href.trim();
-	try {
-		const { protocol } = new URL(value, "https://relative.invalid/");
-		if (protocol === "https:" || protocol === "http:" || (!image && protocol === "mailto:")) return value;
-	} catch {}
-	return null;
-}
-
-// 复用上游解析器与安全链接规则；独立导出不依赖已移除的协作应用组件。
-const evalMarkdown = new Marked({
-	gfm: true,
-	breaks: true,
-	renderer: {
-		html({ text }) {
-			return escapeHtml(text);
-		},
-		link({ href, title, tokens }) {
-			const inner = this.parser.parseInline(tokens);
-			const url = safeMarkdownUrl(href);
-			if (url === null) return inner;
-			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-			return `<a href="${escapeHtml(url)}"${titleAttr} target="_blank" rel="noopener">${inner}</a>`;
-		},
-		image({ href, title, text }) {
-			const url = safeMarkdownUrl(href, true);
-			if (url === null) return escapeHtml(text);
-			const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-			return `<img src="${escapeHtml(url)}" alt="${escapeHtml(text)}"${titleAttr}>`;
-		},
-	},
-});
-
-function Markdown({ text }: { text: string }): ReactNode {
-	const html = useMemo(() => evalMarkdown.parse(text, { async: false }), [text]);
-	return <div className="tv-md markdown-content" dangerouslySetInnerHTML={{ __html: html }} />;
-}
 
 interface EvalCell {
 	lang: string;
@@ -363,8 +320,6 @@ interface EvalViewEntry {
 	view: EvalView;
 }
 
-type EvalOutputPart = { kind: "text"; text: string } | { kind: "view"; view: EvalView };
-
 function viewOf(raw: unknown): EvalView | null {
 	if (!isRecord(raw)) return null;
 	switch (raw.kind) {
@@ -400,28 +355,6 @@ function viewsOf(raw: unknown): EvalViewEntry[] {
 		if (view) out.push({ text: item.text, view });
 	}
 	return out;
-}
-
-/** Same split as pi-tui's `splitEvalOutput`: views in order via a moving `indexOf` cursor; unmatched skipped. */
-function splitEvalOutput(output: string, views: readonly EvalViewEntry[]): EvalOutputPart[] {
-	const parts: EvalOutputPart[] = [];
-	const pushText = (chunk: string, trimStart: boolean, trimEnd: boolean): void => {
-		let text = chunk;
-		if (trimStart) text = text.replace(/^\n+/, "");
-		if (trimEnd) text = text.replace(/\n+$/, "");
-		if (text.trim().length > 0) parts.push({ kind: "text", text });
-	};
-	let cursor = 0;
-	for (const entry of views) {
-		if (!entry.text) continue;
-		const at = output.indexOf(entry.text, cursor);
-		if (at < 0) continue;
-		pushText(output.slice(cursor, at), cursor > 0, true);
-		parts.push({ kind: "view", view: entry.view });
-		cursor = at + entry.text.length;
-	}
-	pushText(output.slice(cursor), cursor > 0, cursor > 0);
-	return parts;
 }
 
 function jsonText(value: unknown): string {
@@ -470,7 +403,7 @@ function ViewBlock({ view }: { view: EvalView }): ReactNode {
 
 function CellOutput({ cell }: { cell: DetailCell }): ReactNode {
 	const error = cell.status === "error";
-	const parts = splitEvalOutput(cell.output, cell.views);
+	const parts = splitAroundViews(cell.output, cell.views);
 	return parts.map((part, i) =>
 		part.kind === "text" ? (
 			<Output key={`p${i}`} text={part.text} maxLines={12} error={error} />

@@ -7,7 +7,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { getAgentDir, prompt } from "@reverse/utils";
 import { resolveProtectionTool } from "../extensibility/protection-toolchain";
 import dexUnpackDescription from "../prompts/tools/dex-unpack.md" with { type: "text" };
@@ -660,7 +660,7 @@ export class DexUnpackTool implements AgentTool<typeof dexUnpackSchema, DexUnpac
 		let finalOutDir = stagingDir;
 
 		if (rawOutDir && rawOutDir.trim()) {
-			finalOutDir = resolveReadPath(rawOutDir.trim(), this.session.cwd);
+			finalOutDir = await resolveReadPath(rawOutDir.trim(), this.session.cwd);
 
 			// Symlink safety check: out_dir must not resolve to stagingDir or root
 			if (fs.existsSync(finalOutDir)) {

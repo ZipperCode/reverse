@@ -6,7 +6,7 @@ import { StreamRedactor } from "@reverse/coding-agent/stream/redactor";
 const SIZE = { columns: 40, rows: 2 };
 
 function paint(viewport: string[], history: string[] = []) {
-	return { history, viewport, reset: false, alt: false, columns: SIZE.columns, rows: SIZE.rows };
+	return { history, viewport, reset: false, alt: false, cursor: null, columns: SIZE.columns, rows: SIZE.rows };
 }
 
 describe("StreamPaintEncoder while the consumer is backpressured", () => {
@@ -45,6 +45,7 @@ function altPaint(viewport: string[], options?: { alt?: boolean; reset?: boolean
 		viewport,
 		reset: options?.reset ?? false,
 		alt: options?.alt ?? true,
+		cursor: null,
 		columns: options?.columns ?? FULLSCREEN_SIZE.columns,
 		rows: options?.rows ?? FULLSCREEN_SIZE.rows,
 	};

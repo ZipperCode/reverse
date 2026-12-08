@@ -20,7 +20,7 @@ import { type Judge, judgeQuestions, type Model } from "@reverse/ai";
 import { compareRevision, parseRevision } from "@reverse/catalog/compat/revision";
 import { classifyModel } from "@reverse/catalog/compat/taxonomy";
 import { getEffectiveTokenCost } from "@reverse/catalog/models";
-import { logger } from "@reverse/utils";
+import { errorMessage, logger } from "@reverse/utils";
 import { getTimeRangeConfig } from "./aggregator";
 import {
 	type FrustrationModelRow,
@@ -117,10 +117,6 @@ function loadJudge(provider: StatsJudgeProvider): Promise<StatsJudge> {
 		if (judgePromise === promise) judgePromise = undefined;
 	});
 	return promise;
-}
-
-function errorMessage(error: unknown): string {
-	return error instanceof Error ? error.message : String(error);
 }
 
 /** Snapshot of the current run's progress. */

@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { TextDecoder } from "node:util";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { isRecord } from "@reverse/utils";
 import { redactEvidenceText, type EvidenceAssuranceLevel } from "../evidence/contracts";
 import {

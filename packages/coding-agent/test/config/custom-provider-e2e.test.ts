@@ -7,9 +7,27 @@ import { AuthStorage } from "@reverse/ai";
 import { postOpenAIStream } from "@reverse/ai/utils/openai-http";
 import { ModelRegistry } from "@reverse/coding-agent/config/model-registry";
 import { fetchDiscoveredProviderModels } from "@reverse/coding-agent/config/model-discovery";
-import { Settings } from "@reverse/coding-agent/config/settings";
+import { resetSettingsForTest, Settings } from "@reverse/coding-agent/config/settings";
 import { saveCustomProvider } from "@reverse/coding-agent/config/custom-provider-writer";
-import { CustomProviderWizard, type CustomProviderWizardOutput } from "@reverse/tui/overlays/custom-provider-wizard";
+import { AgentStorage } from "@reverse/coding-agent/session/agent-storage";
+import type { TestTerminal } from "@reverse/tui/testing/terminal";
+import { removeWithRetries } from "@reverse/utils";
+import { CustomProviderWizard } from "../../src/ui/overlays/panels/custom-provider-wizard";
+import {
+	CustomProviderWizardModel,
+	type CustomProviderWizardOutput,
+	type CustomWizardModel,
+} from "../../src/ui/overlays/panels/custom-provider-wizard-model";
+import { mountOverlay } from "../helpers/overlay-terminal";
+
+async function waitForScreen(term: TestTerminal, predicate: (screen: string) => boolean): Promise<void> {
+	for (let i = 0; i < 100; i++) {
+		term.render();
+		if (predicate(term.screen().join("\n"))) return;
+		await Bun.sleep(5);
+	}
+	throw new Error(`Timed out waiting for screen condition:\n${term.screen().join("\n")}`);
+}
 
 describe("custom provider e2e wizard + loopback agent call", () => {
 	test("wizard saves config and credentials, reloads registry, and authorizes real loopback request", async () => {
@@ -87,70 +105,73 @@ describe("custom provider e2e wizard + loopback agent call", () => {
 			let cancelled = false;
 			const completion = Promise.withResolvers<CustomProviderWizardOutput>();
 
-			const wizard = new CustomProviderWizard(
+			const model = new CustomProviderWizardModel(
 				{
 					existingProviderIds: modelRegistry.getAll().map(m => m.provider),
 					fetchModels: opts => fetchDiscoveredProviderModels(opts),
 				},
-				async config => {
-					_completedConfig = config;
-					try {
-						await saveCustomProvider(
-							{
-								providerId: config.providerId,
-								baseUrl: config.baseUrl,
-								api: config.api,
-								apiKey: config.apiKey,
-								models: config.models,
-							},
-							{
-								authStorage,
-								modelRegistry,
-								agentDir: tempDir,
-							},
-						);
-						completion.resolve(config);
-					} catch (err) {
-						completion.reject(err);
-					}
-				},
-				() => {
-					cancelled = true;
+				{
+					onComplete: async config => {
+						_completedConfig = config;
+						try {
+							await saveCustomProvider(
+								{
+									providerId: config.providerId,
+									baseUrl: config.baseUrl,
+									api: config.api,
+									apiKey: config.apiKey,
+									models: config.models,
+								},
+								{
+									authStorage,
+									modelRegistry,
+									agentDir: tempDir,
+								},
+							);
+							completion.resolve(config);
+						} catch (err) {
+							completion.reject(err);
+						}
+					},
+					onCancel: () => {
+						cancelled = true;
+					},
 				},
 			);
+			const term = mountOverlay(() => CustomProviderWizard({ model }), { columns: 80 });
 
-			// Step 1: Provider ID
-			wizard.handleInput("my-loopback-gateway");
-			wizard.handleInput("\n");
+			try {
+				// Step 1: Provider ID
+				term.type("my-loopback-gateway");
+				term.press("enter");
 
-			// Step 2: API Protocol (select first: openai-completions)
-			wizard.handleInput("\n");
+				// Step 2: API Protocol (select first: openai-completions)
+				term.press("enter");
 
-			// Step 3: Base URL
-			wizard.handleInput(`http://127.0.0.1:${server.port}/v1`);
-			wizard.handleInput("\n");
+				// Step 3: Base URL
+				term.type(`http://127.0.0.1:${server.port}/v1`);
+				term.press("enter");
 
-			// Step 4: API Key (masked)
-			wizard.handleInput("loopback-secret-token-xyz");
-			wizard.handleInput("\n");
-			// Step 4 submitted -> triggers fetch -> advances to Step 5 (selectModels)
-			await Bun.sleep(50);
+				// Step 4: API Key (masked)
+				term.type("loopback-secret-token-xyz");
+				term.press("enter");
+				// Step 4 submitted -> triggers fetch -> advances to Step 5 (selectModels)
+				await waitForScreen(term, screen => screen.includes("Step 5: Select Models"));
 
-			const selectScreen = wizard
-				.render(80)
-				.map(line => Bun.stripANSI(line))
-				.join("\n");
-			expect(selectScreen).toContain("Step 5: Select Models");
-			expect(selectScreen).toContain("loopback-model-1");
-			expect(selectScreen).toContain("loopback-model-2");
+				const selectScreen = term.screen().join("\n");
+				expect(selectScreen).toContain("Step 5: Select Models");
+				expect(selectScreen).toContain("loopback-model-1");
+				expect(selectScreen).toContain("loopback-model-2");
 
-			// Confirm selection (Enter) -> advances to Step 6 (confirm)
-			wizard.handleInput("\n");
+				// Confirm selection (Enter) -> advances to Step 6 (confirm)
+				term.press("enter");
 
-			// Confirm step (Enter) -> saves provider
-			wizard.handleInput("\n");
-
-			// Await completion promise
+				// Confirm step (Enter) -> saves provider
+				term.press("enter");
+			} finally {
+				model.dispose();
+				term.dispose();
+			}
 			const finalConfig = await completion.promise;
 			expect(cancelled).toBe(false);
 			expect(finalConfig.providerId).toBe("my-loopback-gateway");
@@ -218,7 +239,9 @@ describe("custom provider e2e wizard + loopback agent call", () => {
 		} finally {
 			server.stop(true);
 			authStorage.close();
-			fs.rmSync(tempDir, { recursive: true, force: true });
+			resetSettingsForTest();
+			AgentStorage.close();
+			await removeWithRetries(tempDir);
 		}
 	});
 
@@ -229,21 +252,27 @@ describe("custom provider e2e wizard + loopback agent call", () => {
 
 		try {
 			let cancelled = false;
-			const wizard = new CustomProviderWizard(
+			const model = new CustomProviderWizardModel(
 				{
 					fetchModels: async () => [],
 				},
-				() => {},
-				() => {
-					cancelled = true;
+				{
+					onComplete: () => {},
+					onCancel: () => {
+						cancelled = true;
+					},
 				},
 			);
-
-			// Fill step 1
-			wizard.handleInput("cancel-me");
-			// User presses Esc on step 1
-			wizard.handleInput("\x1b");
-
+			const term = mountOverlay(() => CustomProviderWizard({ model }), { columns: 80 });
+			try {
+				// Fill step 1
+				term.type("cancel-me");
+				// User presses Esc on step 1
+				term.press("escape");
+			} finally {
+				model.dispose();
+				term.dispose();
+			}
 			expect(cancelled).toBe(true);
 			expect(fs.existsSync(modelsYmlPath)).toBe(false);
 			expect(authStorage.credentials.has("cancel-me")).toBe(false);
@@ -254,7 +283,7 @@ describe("custom provider e2e wizard + loopback agent call", () => {
 	});
 
 	test("wizard renders Chinese labels when zh-CN locale is passed", async () => {
-		const wizard = new CustomProviderWizard(
+		const model = new CustomProviderWizardModel(
 			{
 				fetchModels: async () => [
 					{
@@ -271,69 +300,61 @@ describe("custom provider e2e wizard + loopback agent call", () => {
 					},
 				],
 			},
-			() => {},
-			() => {},
-			undefined,
+			{
+				onComplete: () => {},
+				onCancel: () => {},
+			},
 			"zh-CN",
 		);
+		const term = mountOverlay(() => CustomProviderWizard({ model }), { columns: 80 });
+		try {
+			expect(model.title).toBe("添加自定义大模型提供商");
+			const renderedStep1 = term.screen().join("\n");
+			expect(renderedStep1).toContain("第 1 步：提供商标识");
+			expect(renderedStep1).toContain("提供商标识 (Provider ID)：");
+			expect(renderedStep1).toContain("例如 my-gateway, deepseek, local-vllm");
 
-		expect(wizard.title).toBe("添加自定义大模型提供商");
-		const renderedStep1 = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(renderedStep1).toContain("第 1 步：提供商标识");
-		expect(renderedStep1).toContain("提供商标识 (Provider ID)：");
-		expect(renderedStep1).toContain("例如 my-gateway, deepseek, local-vllm");
+			// Advance to Step 2
+			term.type("my-zh-provider");
+			term.press("enter");
+			const renderedStep2 = term.screen().join("\n");
+			expect(renderedStep2).toContain("第 2 步：选择 API 协议");
+			expect(renderedStep2).toContain("OpenAI 新版 Responses 协议");
+			expect(renderedStep2).toContain("⏎");
+			expect(renderedStep2).toContain("⎋");
 
-		// Advance to Step 2
-		wizard.handleInput("my-zh-provider");
-		wizard.handleInput("\n");
-		const renderedStep2 = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(renderedStep2).toContain("第 2 步：选择 API 协议");
-		expect(renderedStep2).toContain("OpenAI 新版 Responses 协议");
-		expect(renderedStep2).toContain("选择 · ⏎ 确认 · ⎋ 返回");
+			// Advance to Step 3
+			term.press("enter");
+			const renderedStep3 = term.screen().join("\n");
+			expect(renderedStep3).toContain("第 3 步：端点地址");
+			expect(renderedStep3).toContain("API 基础端点地址 (Base URL)：");
 
-		// Advance to Step 3
-		wizard.handleInput("\n");
-		const renderedStep3 = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(renderedStep3).toContain("第 3 步：端点地址");
-		expect(renderedStep3).toContain("API 基础端点地址 (Base URL)：");
+			// Advance to Step 4
+			term.type("https://api.zh.example.com/v1");
+			term.press("enter");
+			const renderedStep4 = term.screen().join("\n");
+			expect(renderedStep4).toContain("第 4 步：API 密钥");
+			expect(renderedStep4).toContain("API 密钥（可选）：");
+			term.press("enter");
 
-		// Advance to Step 4
-		wizard.handleInput("https://api.zh.example.com/v1");
-		wizard.handleInput("\n");
-		const renderedStep4 = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(renderedStep4).toContain("第 4 步：API 密钥");
-		expect(renderedStep4).toContain("API 密钥（可选）：");
-		wizard.handleInput("\n");
-
-		// Step 4 submitted -> advances to Step 5 (selectModels)
-		await Bun.sleep(50);
-		const renderedStep5 = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(renderedStep5).toContain("第 5 步：选择模型");
-		expect(renderedStep5).toContain("中文模型 1");
-		expect(renderedStep5).toContain("ctx: 未知 (运行时使用默认值)");
+			// Step 4 submitted -> advances to Step 5 (selectModels)
+			await waitForScreen(term, screen => screen.includes("第 5 步：选择模型"));
+			const renderedStep5 = term.screen().join("\n");
+			expect(renderedStep5).toContain("第 5 步：选择模型");
+			expect(renderedStep5).toContain("中文模型 1");
+			expect(renderedStep5).toContain("ctx: 未知 (运行时使用默认值)");
+		} finally {
+			model.dispose();
+			term.dispose();
+		}
 	});
 
 	test("deferred fetch cancellation / restart ignores late completion and prevents overwriting state", async () => {
-		const slowFetchDeferred = Promise.withResolvers<any[]>();
-		const fastFetchDeferred = Promise.withResolvers<any[]>();
+		const slowFetchDeferred = Promise.withResolvers<CustomWizardModel[]>();
+		const fastFetchDeferred = Promise.withResolvers<CustomWizardModel[]>();
 		let fetchCallCount = 0;
 
-		const wizard = new CustomProviderWizard(
+		const model = new CustomProviderWizardModel(
 			{
 				fetchModels: async () => {
 					fetchCallCount += 1;
@@ -343,124 +364,110 @@ describe("custom provider e2e wizard + loopback agent call", () => {
 					return await fastFetchDeferred.promise;
 				},
 			},
-			() => {},
-			() => {},
+			{
+				onComplete: () => {},
+				onCancel: () => {},
+			},
 		);
+		const term = mountOverlay(() => CustomProviderWizard({ model }), { columns: 80 });
+		try {
+			// Step 1: Provider ID
+			term.type("race-provider");
+			term.press("enter");
+			// Step 2: Protocol
+			term.press("enter");
+			// Step 3: Base URL
+			term.type("https://first.example.com/v1");
+			term.press("enter");
+			// Step 4: API Key -> starts fetch 1 (slow)
+			term.press("enter");
 
-		// Step 1: Provider ID
-		wizard.handleInput("race-provider");
-		wizard.handleInput("\n");
-		// Step 2: Protocol
-		wizard.handleInput("\n");
-		// Step 3: Base URL
-		wizard.handleInput("https://first.example.com/v1");
-		wizard.handleInput("\n");
-		// Step 4: API Key -> starts fetch 1 (slow)
-		wizard.handleInput("\n");
+			expect(fetchCallCount).toBe(1);
+			// Esc cancels slow fetch and returns to Step 4
+			term.press("escape");
 
-		expect(fetchCallCount).toBe(1);
-		// Esc cancels slow fetch and returns to Step 4
-		wizard.handleInput("\x1b");
+			// Change URL to second endpoint
+			term.press("escape"); // Back to Step 3
+			// Replace existing URL text via model paste/clear or backspace: selectModels/input keeps existing text
+			for (let i = 0; i < "https://first.example.com/v1".length; i++) term.press("backspace");
+			term.type("https://second.example.com/v1");
+			term.press("enter");
+			term.press("enter"); // Step 4 submitted -> starts fetch 2 (fast)
 
-		// Change URL to second endpoint
-		wizard.handleInput("\x1b"); // Back to Step 3
-		wizard.handleInput("https://second.example.com/v1");
-		wizard.handleInput("\n");
-		wizard.handleInput("\n"); // Step 4 submitted -> starts fetch 2 (fast)
+			expect(fetchCallCount).toBe(2);
 
-		expect(fetchCallCount).toBe(2);
+			// Fast fetch completes with model-b
+			fastFetchDeferred.resolve([{ id: "model-b", name: "Model B" }]);
+			await waitForScreen(term, screen => screen.includes("Step 5: Select Models"));
 
-		// Fast fetch completes with model-b
-		fastFetchDeferred.resolve([{ id: "model-b", name: "Model B" }]);
-		await Bun.sleep(10);
+			// Wizard is now on selectModels with model-b
+			const screenAfterFast = term.screen().join("\n");
+			expect(screenAfterFast).toContain("Step 5: Select Models");
+			expect(screenAfterFast).toContain("model-b");
 
-		// Wizard is now on selectModels with model-b
-		const screenAfterFast = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(screenAfterFast).toContain("Step 5: Select Models");
-		expect(screenAfterFast).toContain("model-b");
+			// Stale slow fetch completes late with model-a
+			slowFetchDeferred.resolve([{ id: "stale-model-a", name: "Stale Model A" }]);
+			await Promise.resolve();
+			await Promise.resolve();
+			term.render();
 
-		// Stale slow fetch completes late with model-a
-		slowFetchDeferred.resolve([{ id: "stale-model-a", name: "Stale Model A" }]);
-		await Bun.sleep(10);
-
-		// Stale result must NOT overwrite active selections
-		const screenAfterStale = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(screenAfterStale).toContain("model-b");
-		expect(screenAfterStale).not.toContain("stale-model-a");
+			// Stale result must NOT overwrite active selections
+			const screenAfterStale = term.screen().join("\n");
+			expect(screenAfterStale).toContain("model-b");
+			expect(screenAfterStale).not.toContain("stale-model-a");
+		} finally {
+			model.dispose();
+			term.dispose();
+		}
 	});
 
 	test("multi-select requires at least one model before confirming", async () => {
-		const wizard = new CustomProviderWizard(
+		const model = new CustomProviderWizardModel(
 			{
 				fetchModels: async () => [{ id: "lone-model", name: "Lone Model" }],
 			},
-			() => {},
-			() => {},
+			{
+				onComplete: () => {},
+				onCancel: () => {},
+			},
 		);
+		const term = mountOverlay(() => CustomProviderWizard({ model }), { columns: 80 });
+		try {
+			term.type("min-select-p");
+			term.press("enter");
+			term.press("enter");
+			term.type("https://example.com/v1");
+			term.press("enter");
+			term.press("enter"); // Enters fetching -> selectModels
+			await waitForScreen(term, screen => screen.includes("Step 5: Select Models"));
 
-		wizard.handleInput("min-select-p");
-		wizard.handleInput("\n");
-		wizard.handleInput("\n");
-		wizard.handleInput("https://example.com/v1");
-		wizard.handleInput("\n");
-		wizard.handleInput("\n"); // Enters fetching -> selectModels
-		await Bun.sleep(10);
+			// Initially lone-model is checked. Press Space to uncheck it.
+			term.press("space");
+			expect(term.screen().join("\n")).toContain("[ ] lone-model");
+			expect(term.screen().join("\n")).toContain("[0/1 selected]");
 
-		// Initially lone-model is checked. Press Space to uncheck it.
-		wizard.handleInput(" ");
-		expect(
-			wizard
-				.render(80)
-				.map(line => Bun.stripANSI(line))
-				.join("\n"),
-		).toContain("☐ lone-model");
-		expect(
-			wizard
-				.render(80)
-				.map(line => Bun.stripANSI(line))
-				.join("\n"),
-		).toContain("[0/1 selected]");
+			// Try to submit with 0 models checked
+			term.press("enter");
 
-		// Try to submit with 0 models checked
-		wizard.handleInput("\n");
+			// Must remain on Step 5 with error
+			const screenWithError = term.screen().join("\n");
+			expect(screenWithError).toContain("Step 5: Select Models");
+			expect(screenWithError).toContain("Please select at least one model.");
+			expect(screenWithError).not.toContain("Confirm Configuration");
 
-		// Must remain on Step 5 with error
-		const screenWithError = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(screenWithError).toContain("Step 5: Select Models");
-		expect(screenWithError).toContain("Please select at least one model.");
-		expect(screenWithError).not.toContain("Confirm Configuration");
+			// Press Space to re-check
+			term.press("space");
+			expect(term.screen().join("\n")).toContain("[x] lone-model");
+			expect(term.screen().join("\n")).toContain("[1/1 selected]");
 
-		// Press Space to re-check
-		wizard.handleInput(" ");
-		expect(
-			wizard
-				.render(80)
-				.map(line => Bun.stripANSI(line))
-				.join("\n"),
-		).toContain("☑ lone-model");
-		expect(
-			wizard
-				.render(80)
-				.map(line => Bun.stripANSI(line))
-				.join("\n"),
-		).toContain("[1/1 selected]");
-
-		// Now Enter advances to Confirm
-		wizard.handleInput("\n");
-		const confirmScreen = wizard
-			.render(80)
-			.map(line => Bun.stripANSI(line))
-			.join("\n");
-		expect(confirmScreen).toContain("Confirm Configuration");
-		expect(confirmScreen).toContain("lone-model");
+			// Now Enter advances to Confirm
+			term.press("enter");
+			const confirmScreen = term.screen().join("\n");
+			expect(confirmScreen).toContain("Confirm Configuration");
+			expect(confirmScreen).toContain("lone-model");
+		} finally {
+			model.dispose();
+			term.dispose();
+		}
 	});
 });

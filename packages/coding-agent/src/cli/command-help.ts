@@ -1,6 +1,6 @@
 import { APP_NAME } from "@reverse/utils/dirs";
 import type { CommandMetadata } from "@reverse/utils/cli";
-import type * as PersistedLocale from "../config/persisted-locale";
+import { getCachedEffectiveLocale } from "@reverse/utils/i18n";
 
 export const acpHelp = {
 	get description() {
@@ -16,7 +16,8 @@ export const anonymizeHelp = {
 } satisfies CommandMetadata;
 
 export const authHelp = {
-	description: "Export or import stored provider credentials (API keys and OAuth logins) as JSON",
+	description:
+		"Export or import stored provider credentials (API keys and OAuth logins) as JSON, or show or set the key that encrypts them",
 } satisfies CommandMetadata;
 
 export const authBrokerHelp = {
@@ -35,8 +36,9 @@ export const benchHelp = {
 		"Benchmark models: TTFT/prefill vs decode throughput with p50/p95, across chat, prefill, generation, and prompt-cache workloads, or single-user vs parallel load (--detailed)",
 } satisfies CommandMetadata;
 
+/** Root help description for managing omp's Chrome extension and relay. */
 export const browserRelayHelp = {
-	description: "Run the local CDP relay that lets the browser prelude drive your own Chrome tabs",
+	description: "Install or sync the omp Chrome extension; its native host serves the browser relay",
 } satisfies CommandMetadata;
 
 export const cleanseHelp = {
@@ -57,10 +59,13 @@ export const compressHelp = {
 
 export const configHelp = {
 	get description() {
-		// 静态导入会在 --profile 解析前加载默认 agent .env。
-		const { getEffectiveLocale }: typeof PersistedLocale = require("../config/persisted-locale");
-		return getEffectiveLocale() === "zh-CN" ? "管理配置设置" : "Manage configuration settings";
+		return getCachedEffectiveLocale() === "zh-CN" ? "管理配置设置" : "Manage configuration settings";
 	},
+} satisfies CommandMetadata;
+
+export const debugHelp = {
+	description:
+		"Profile, dump a report bundle, or collect memory stats of a running omp from another terminal (SIGUSR2; results in ~/.omp/reports). Signals only an omp session that advertises the handler in ~/.omp/debug/<pid>.ready. The target's main event loop must come back to answer: a wedged main thread cannot",
 } satisfies CommandMetadata;
 
 export const dryBalanceHelp = {
@@ -102,6 +107,11 @@ export const modelsHelp = { description: "List, search, and refresh available mo
 
 export const pluginHelp = { description: "Manage plugins (install, uninstall, list, etc.)" } satisfies CommandMetadata;
 
+/** Help shared by the command registry and `omp mv --help`. */
+export const mvHelp = {
+	description: "Move a folder and its OMP sessions, prompt history, and recaps",
+} satisfies CommandMetadata;
+
 export const playHelp = {
 	description: "Replay a /record session recording in the terminal (space pauses, q quits)",
 } satisfies CommandMetadata;
@@ -134,15 +144,33 @@ export const sessionHelp = {
 
 export const setupHelp = {
 	get description() {
-		// 帮助元数据可被启动解析器导入；此时仍须延后读取配置。
-		const { getEffectiveLocale }: typeof PersistedLocale = require("../config/persisted-locale");
-		return getEffectiveLocale() === "zh-CN"
+		return getCachedEffectiveLocale() === "zh-CN"
 			? "运行入职设置或配置系统组件（providers、add、reverse、python、speech）"
 			: "Run onboarding setup or configure system components (providers, add, reverse, python, speech)";
 	},
 } satisfies CommandMetadata;
 
 export const shellHelp = { description: "Interactive shell console" } satisfies CommandMetadata;
+
+const NATIVE_SHELL_DESCRIPTIONS = {
+	zsh: "Run zsh 5.9 on the built-in shell engine (all arguments go to zsh)",
+	bash: "Run bash 5.3 on the built-in shell engine (all arguments go to bash)",
+	sh: "Run a POSIX sh on the built-in shell engine (all arguments go to sh)",
+} as const;
+
+/** `omp zsh|bash|sh`: the whole command line after the word goes to the shell. */
+export function nativeShellHelp(name: keyof typeof NATIVE_SHELL_DESCRIPTIONS) {
+	return {
+		description: NATIVE_SHELL_DESCRIPTIONS[name],
+		args: {
+			args: {
+				kind: "string",
+				description: `Arguments passed to ${name} unchanged (options, -c COMMAND, a script and its arguments)`,
+				multiple: true,
+			},
+		},
+	} satisfies CommandMetadata;
+}
 
 export const skillHelp = {
 	description:
@@ -172,13 +200,12 @@ export const usageHelp = {
 } satisfies CommandMetadata;
 
 export const worktreeHelp = {
-	description: "Add, list, or clear git worktrees (clone-first when enabled)",
+	description: "List or clear managed Git and ovnfs worktrees, or add a linked Git worktree at a path",
 } satisfies CommandMetadata;
 
 export const unidbgHelp = {
 	get description() {
-		const { getEffectiveLocale }: typeof PersistedLocale = require("../config/persisted-locale");
-		return getEffectiveLocale() === "zh-CN"
+		return getCachedEffectiveLocale() === "zh-CN"
 			? "管理 Unidbg 逆向模拟执行：构建上游源码、生成 JNI/IPA 调用程序、启动 MCP 调试服务"
 			: "Manage Unidbg native emulation: build upstream source, scaffold JNI/IPA harnesses, launch MCP debuggers";
 	},

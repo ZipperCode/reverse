@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
-import { sanitizeErrorLine } from "@reverse/tui/chrome/error-block";
-import { TRUNCATE_LENGTHS } from "@reverse/tui/render/render-utils";
+import { sanitizeErrorLine } from "@reverse/coding-agent/modes/view-model/chrome/error-block";
+import { TRUNCATE_LENGTHS } from "@reverse/coding-agent/utils/render-utils";
 
 describe("safe error lines", () => {
 	it("shortens multiple quoted home paths without splitting a home directory containing spaces", () => {

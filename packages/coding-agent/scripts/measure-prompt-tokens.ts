@@ -1,6 +1,6 @@
 import { Tokenizer } from "@reverse/agent";
 import { Settings } from "@reverse/coding-agent/config/settings";
-import { estimateToolSchemaTokens } from "@reverse/tui/status-line/context-usage";
+import { estimateToolSchemaTokens } from "@reverse/coding-agent/session/context-usage";
 import { buildSystemPrompt } from "@reverse/coding-agent/system-prompt";
 import { createTools, type Tool, type ToolSession } from "@reverse/coding-agent/tools";
 

@@ -87,7 +87,7 @@ describe("reverse-tool-install shared API", () => {
 				manualUrl: "https://hex-rays.com/ida-pro/",
 				manualInstructions: "Commercial license required.",
 			};
-			expect(canInstallReverseItem(ida)).toBe(false);
+			expect(canInstallReverseItem(ida, { which: () => null, agentDir: tempDir })).toBe(false);
 		});
 
 		it("returns true for managed jshookmcp and configurable MCP services", () => {
@@ -124,7 +124,8 @@ describe("reverse-tool-install shared API", () => {
 				manualInstructions: "",
 				usage: { canonical: "jshook", whenToUse: "js analysis", examples: [] },
 			};
-			expect(canInstallReverseItem(jshook)).toBe(true);
+			const mockWhich = (cmd: string) => (cmd === "node" || cmd === "npx" ? `/usr/local/bin/${cmd}` : null);
+			expect(canInstallReverseItem(jshook, { which: mockWhich, agentDir: tempDir })).toBe(true);
 
 			const playwright: ReverseServiceStatus = {
 				...jshook,
@@ -132,7 +133,7 @@ describe("reverse-tool-install shared API", () => {
 				installer: undefined,
 				installArgv: null,
 			};
-			expect(canInstallReverseItem(playwright)).toBe(true);
+			expect(canInstallReverseItem(playwright, { which: mockWhich, agentDir: tempDir })).toBe(true);
 		});
 	});
 
@@ -264,7 +265,7 @@ describe("reverse-tool-install shared API", () => {
 				manualInstructions: "Commercial license required. Download from Hex-Rays.",
 			};
 
-			const plan = getReverseInstallPlan(idaStatus, { agentDir: tempDir });
+			const plan = getReverseInstallPlan(idaStatus, { agentDir: tempDir, which: () => null });
 			expect(plan.canInstall).toBe(false);
 			expect(plan.steps).toHaveLength(0);
 			expect(plan.reason).toContain("Commercial license required");
@@ -291,7 +292,7 @@ describe("reverse-tool-install shared API", () => {
 				manualInstructions: "Commercial license required.",
 			};
 
-			const plan = getReverseInstallPlan(idaRepairStatus, { agentDir: tempDir });
+			const plan = getReverseInstallPlan(idaRepairStatus, { agentDir: tempDir, which: () => null });
 			expect(plan.canInstall).toBe(true);
 			expect(plan.steps).toHaveLength(1);
 			expect(plan.steps[0].id).toBe("ida");
@@ -455,7 +456,7 @@ describe("reverse-tool-install shared API", () => {
 	});
 
 	describe("resolveJavaHomeFromBinary", () => {
-		it("resolves Contents/Home on macOS Java bundle structure", async () => {
+		it.skipIf(process.platform === "win32")("resolves Contents/Home on macOS Java bundle structure", async () => {
 			const root = path.join(tempDir, "opt", "openjdk@25", "libexec", "openjdk.jdk", "Contents", "Home");
 			const bin = path.join(root, "bin");
 			await fs.promises.mkdir(bin, { recursive: true });
@@ -523,6 +524,7 @@ describe("reverse-tool-install shared API", () => {
 
 			const result = await installReverseItem(tool, {
 				agentDir: tempDir,
+				platform: "darwin",
 				executor: mockExecutor,
 				which: mockWhich,
 			});
@@ -564,6 +566,7 @@ describe("reverse-tool-install shared API", () => {
 
 			const result = await installReverseItem(tool, {
 				agentDir: tempDir,
+				platform: "darwin",
 				executor: mockExecutor,
 				which: mockWhich,
 			});
@@ -610,6 +613,7 @@ describe("reverse-tool-install shared API", () => {
 			};
 			const result = await installReverseItem(tool, {
 				agentDir: tempDir,
+				platform: "darwin",
 				executor: mockExecutor,
 				which: mockWhich,
 			});
@@ -683,6 +687,7 @@ describe("reverse-tool-install shared API", () => {
 
 			const result = await installReverseItem(playwrightStatus, {
 				agentDir: tempDir,
+				which: cmd => (cmd === "node" || cmd === "npx" ? `/usr/local/bin/${cmd}` : null),
 				mcpManager: mockMcpManager,
 				session: mockSession,
 			});
@@ -701,7 +706,7 @@ describe("reverse-tool-install shared API", () => {
 	});
 
 	describe("lief, sofixer, ghidra-findcrypt engine installers contract", () => {
-		it("plans lief installation into an isolated managed venv", () => {
+		it("plans lief installation into an isolated managed venv", async () => {
 			const liefStatus: ReverseToolStatus = {
 				kind: "cli",
 				id: "lief",
@@ -720,7 +725,16 @@ describe("reverse-tool-install shared API", () => {
 				manualInstructions: "",
 			};
 
-			const plan = getReverseInstallPlan(liefStatus, { agentDir: tempDir });
+			const blockedPlan = getReverseInstallPlan(liefStatus, { agentDir: tempDir, which: () => null });
+			expect(blockedPlan.canInstall).toBe(false);
+			expect(blockedPlan.missingDependencies).toContain("python");
+
+			const pyFixture = path.join(tempDir, "python3");
+			await fs.promises.writeFile(pyFixture, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			const plan = getReverseInstallPlan(liefStatus, {
+				agentDir: tempDir,
+				which: cmd => (cmd === "python3" ? pyFixture : null),
+			});
 			expect(plan.canInstall).toBe(true);
 			expect(plan.steps.length).toBeGreaterThan(0);
 			const liefStep = plan.steps.find(s => s.id === "lief");
@@ -749,9 +763,12 @@ describe("reverse-tool-install shared API", () => {
 			};
 
 			// 1. Check planning with mock which providing cmake and clang++
+			const pyFixture = path.join(tempDir, "python3");
+			await fs.promises.writeFile(pyFixture, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 			const mockWhich = (cmd: string) => {
 				if (cmd === "cmake") return "/usr/local/bin/cmake";
 				if (cmd === "clang++") return "/usr/bin/clang++";
+				if (cmd === "python3") return pyFixture;
 				return null;
 			};
 			const plan = getReverseInstallPlan(sofixerStatus, { agentDir: tempDir, which: mockWhich });
@@ -769,8 +786,9 @@ describe("reverse-tool-install shared API", () => {
 			// 2. Strict architecture resolution test
 			const fakeToolsDir = path.join(tempDir, "tools", "sofixer", "bin");
 			await fs.promises.mkdir(fakeToolsDir, { recursive: true });
-			const fake64 = path.join(fakeToolsDir, "sofixer64");
-			const fake32 = path.join(fakeToolsDir, "sofixer32");
+			const exeExt = process.platform === "win32" ? ".exe" : "";
+			const fake64 = path.join(fakeToolsDir, `sofixer64${exeExt}`);
+			const fake32 = path.join(fakeToolsDir, `sofixer32${exeExt}`);
 			await fs.promises.writeFile(fake64, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 			await fs.promises.writeFile(fake32, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
@@ -788,7 +806,6 @@ describe("reverse-tool-install shared API", () => {
 			await fs.promises.unlink(fake32);
 			const strict32 = resolveSoFixer({ agentDir: tempDir, arch: "32" });
 			expect(strict32).toBeNull();
-
 			// Generic SOFIXER_PATH boundary test: generic binary must NOT satisfy 32-bit resolution
 			const genericPath = path.join(tempDir, "generic_sofixer");
 			await fs.promises.writeFile(genericPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 });

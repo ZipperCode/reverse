@@ -61,6 +61,9 @@ function buildCleanProbeEnv(env?: Record<string, string | undefined>): NodeJS.Pr
 	// 显式删除键而非赋值为 undefined，防止子进程环境变量被序列化为字符串 "undefined"
 	delete clean.PYTHONPATH;
 	delete clean.PYTHONHOME;
+	if (process.platform === "win32" && process.env.LOCALAPPDATA && !("LOCALAPPDATA" in source)) {
+		clean.LOCALAPPDATA = process.env.LOCALAPPDATA;
+	}
 	return clean;
 }
 
@@ -182,11 +185,15 @@ function resolveCandidateInterpreters(options?: LiefRequirementDeps): {
 	candidates: Array<{ path: string; isolatedOnly: boolean }>;
 	rawConfiguredPaths: string[];
 } {
-	const env = (options?.env !== undefined ? options.env : process.env) as Record<string, string | undefined>;
+	const isSyntheticWhich = options?.which !== undefined && options.which !== $which;
+	const env = (options?.env !== undefined ? options.env : isSyntheticWhich ? {} : process.env) as Record<
+		string,
+		string | undefined
+	>;
 	const platform =
 		options?.platform ??
 		(process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux");
-	const agentDir = options?.agentDir ?? getAgentDir();
+	const agentDir = options?.agentDir ?? options?.env?.REVERSE_CODING_AGENT_DIR ?? getAgentDir();
 	const whichFn = options?.which ?? $which;
 	const whichOptions: WhichOptions = {
 		PATH: env?.PATH,
@@ -210,8 +217,14 @@ function resolveCandidateInterpreters(options?: LiefRequirementDeps): {
 
 	const venvExecutable = platform === "win32" ? "Scripts/python.exe" : "bin/python";
 	const managedVenvPython = path.join(agentDir, "tools", "lief-venv", venvExecutable);
-	addCandidate(managedVenvPython, true);
-
+	const checkManaged =
+		Boolean(options?.agentDir) ||
+		(options?.env !== undefined && options.env !== process.env
+			? Boolean(options.env.REVERSE_CODING_AGENT_DIR)
+			: !isSyntheticWhich);
+	if (checkManaged) {
+		addCandidate(managedVenvPython, true);
+	}
 	for (const bin of ["python3", "python"]) {
 		try {
 			const resolved = whichFn(bin, whichOptions);
@@ -559,7 +572,7 @@ export function probeLiefRequirement(
 export async function installLiefVenv(options: LiefInstallOptions = {}): Promise<LiefInstallResult> {
 	const platform =
 		options.platform ?? (process.platform === "win32" ? "win32" : process.platform === "darwin" ? "darwin" : "linux");
-	const agentDir = options.agentDir ?? getAgentDir();
+	const agentDir = options.agentDir ?? options.env?.REVERSE_CODING_AGENT_DIR ?? getAgentDir();
 	const venvDir = path.join(agentDir, "tools", "lief-venv");
 	const venvPython =
 		platform === "win32" ? path.join(venvDir, "Scripts", "python.exe") : path.join(venvDir, "bin", "python");

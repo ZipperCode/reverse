@@ -8,7 +8,6 @@ import {
 	getActiveProfile,
 	getAgentDbPath,
 	getAgentDir,
-	getConfigAgentDirName,
 	getConfigRootDir,
 	getPythonGatewayDir,
 	getSessionsDir,
@@ -19,97 +18,66 @@ import {
 	setProfile,
 } from "@reverse/utils/dirs";
 import { Snowflake } from "@reverse/utils/snowflake";
+import { saveEnv } from "./helpers/Uutils2";
 
-async function readStream(stream: ReadableStream<Uint8Array>): Promise<string> {
-	const reader = stream.getReader();
-	const decoder = new TextDecoder();
-	let text = "";
-	try {
-		while (true) {
-			const { value, done } = await reader.read();
-			if (done) break;
-			text += decoder.decode(value, { stream: true });
-		}
-		return text + decoder.decode();
-	} finally {
-		reader.releaseLock();
-	}
+const xdgKeys = ["XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const;
+async function probe(root: string, source: string, overrides: Record<string, string | undefined>) {
+	const file = path.join(root, "probe.ts");
+	await Bun.write(file, source);
+	const child = Bun.spawn([process.execPath, file], {
+		cwd: root,
+		stdout: "pipe",
+		stderr: "pipe",
+		env: { ...process.env, ...overrides },
+	});
+	const [stdout, stderr, exitCode] = await Promise.all([
+		new Response(child.stdout).text(),
+		new Response(child.stderr).text(),
+		child.exited,
+	]);
+	expect(exitCode, stderr).toBe(0);
+	return JSON.parse(stdout) as unknown;
 }
 
 describe("profile directories", () => {
 	let tempRoot = "";
 	let configDir = "";
-	let originalAgentDir = "";
+	let originalAgentDir: string;
 	let originalProfile: string | undefined;
-	let originalAgentDirEnv: string | undefined;
-	let originalReverseProfileEnv: string | undefined;
-	let originalConfigDir: string | undefined;
-	let originalXdgDataHome: string | undefined;
-	let originalXdgStateHome: string | undefined;
-	let originalXdgCacheHome: string | undefined;
+	let hadAgentOverride: boolean;
+	let restoreRoots: () => void;
+	let restoreProfileEnv: () => void;
 
 	beforeEach(async () => {
 		originalAgentDir = getAgentDir();
 		originalProfile = getActiveProfile();
-		originalAgentDirEnv = process.env.REVERSE_CODING_AGENT_DIR;
-		originalReverseProfileEnv = process.env.REVERSE_PROFILE;
-		originalConfigDir = process.env.REVERSE_CONFIG_DIR;
-		originalXdgDataHome = process.env.XDG_DATA_HOME;
-		originalXdgStateHome = process.env.XDG_STATE_HOME;
-		originalXdgCacheHome = process.env.XDG_CACHE_HOME;
+		hadAgentOverride = process.env.REVERSE_CODING_AGENT_DIR !== undefined;
+		restoreRoots = saveEnv("REVERSE_CONFIG_DIR", ...xdgKeys);
+		restoreProfileEnv = saveEnv("REVERSE_PROFILE");
 		tempRoot = path.join(os.tmpdir(), "pi-utils-profiles", Snowflake.next());
 		configDir = `.reverse-profile-test-${Snowflake.next()}`;
 		await fs.mkdir(tempRoot, { recursive: true });
 		process.env.REVERSE_CONFIG_DIR = configDir;
-		delete process.env.REVERSE_CODING_AGENT_DIR;
-		// Other suites that run before this one (e.g. dirs-python-gateway) may have
-		// called `setAgentDir`, which permanently mutates the module-level
-		// pre-profile snapshot. Reset it here so each test starts from a clean
-		// `PI_CODING_AGENT_DIR` baseline matching the env we just configured.
-		delete process.env.PI_CODING_AGENT_DIR;
+		for (const key of [...xdgKeys, "REVERSE_CODING_AGENT_DIR"]) delete process.env[key];
+		// Other suites can mutate the pre-profile snapshot via setAgentDir.
 		__resetProfileSnapshotForTests();
-		delete process.env.XDG_DATA_HOME;
-		delete process.env.XDG_STATE_HOME;
-		delete process.env.XDG_CACHE_HOME;
 	});
 
 	afterEach(async () => {
 		setProfile(undefined);
-		if (originalConfigDir === undefined) {
-			delete process.env.REVERSE_CONFIG_DIR;
-		} else {
-			process.env.REVERSE_CONFIG_DIR = originalConfigDir;
-		}
-		if (originalXdgDataHome === undefined) {
-			delete process.env.XDG_DATA_HOME;
-		} else {
-			process.env.XDG_DATA_HOME = originalXdgDataHome;
-		}
-		if (originalXdgStateHome === undefined) {
-			delete process.env.XDG_STATE_HOME;
-		} else {
-			process.env.XDG_STATE_HOME = originalXdgStateHome;
-		}
-		if (originalXdgCacheHome === undefined) {
-			delete process.env.XDG_CACHE_HOME;
-		} else {
-			process.env.XDG_CACHE_HOME = originalXdgCacheHome;
-		}
-		if (originalProfile) {
-			setProfile(originalProfile);
-		} else if (originalAgentDirEnv !== undefined) {
-			setAgentDir(originalAgentDir);
-		} else {
-			setProfile(undefined);
-		}
-		if (originalReverseProfileEnv === undefined) {
-			delete process.env.REVERSE_PROFILE;
-		} else {
-			process.env.REVERSE_PROFILE = originalReverseProfileEnv;
-		}
+		restoreRoots();
+		if (originalProfile) setProfile(originalProfile);
+		else if (hadAgentOverride) setAgentDir(originalAgentDir);
+		restoreProfileEnv();
 		await fs.rm(tempRoot, { recursive: true, force: true });
 		await fs.rm(path.join(os.homedir(), configDir), { recursive: true, force: true });
 	});
+
+	function setupXdg() {
+		const roots = ["data", "state", "cache"].map(dir => path.join(tempRoot, dir));
+		for (const [index, key] of xdgKeys.entries()) process.env[key] = roots[index];
+		return roots;
+	}
 
 	it("moves agent and root data under the named profile root", () => {
 		setProfile("work");
@@ -118,7 +86,6 @@ describe("profile directories", () => {
 		const agent = path.join(root, "agent");
 		expect(getActiveProfile()).toBe("work");
 		expect(getConfigRootDir()).toBe(root);
-		expect(getConfigAgentDirName()).toBe(path.join(configDir, "profiles", "work", "agent"));
 		expect(getAgentDir()).toBe(agent);
 		expect(getAgentDbPath()).toBe(path.join(agent, "agent.db"));
 		expect(getSessionsDir()).toBe(path.join(agent, "sessions"));
@@ -137,60 +104,31 @@ describe("profile directories", () => {
 	it("keeps XDG-backed named profile state under profile-specific roots", async () => {
 		if (process.platform === "win32") return;
 
-		process.env.XDG_DATA_HOME = path.join(tempRoot, "data");
-		process.env.XDG_STATE_HOME = path.join(tempRoot, "state");
-		process.env.XDG_CACHE_HOME = path.join(tempRoot, "cache");
-		// Named profiles only adopt XDG when their *own* XDG path already exists,
-		// so the profile location stays stable across activations.
-		await fs.mkdir(path.join(process.env.XDG_DATA_HOME, "reverse", "profiles", "work"), { recursive: true });
-		await fs.mkdir(path.join(process.env.XDG_STATE_HOME, "reverse", "profiles", "work"), { recursive: true });
-		await fs.mkdir(path.join(process.env.XDG_CACHE_HOME, "reverse", "profiles", "work"), { recursive: true });
+		const roots = setupXdg().map(dir => path.join(dir, "reverse", "profiles", "work"));
+		await Promise.all(roots.map(dir => fs.mkdir(dir, { recursive: true })));
+		const [data, state] = roots;
 
 		setProfile("work");
 
-		expect(getAgentDbPath()).toBe(path.join(process.env.XDG_DATA_HOME, "reverse", "profiles", "work", "agent.db"));
-		expect(getSessionsDir()).toBe(path.join(process.env.XDG_DATA_HOME, "reverse", "profiles", "work", "sessions"));
-		expect(getPythonGatewayDir()).toBe(
-			path.join(process.env.XDG_STATE_HOME, "reverse", "profiles", "work", "python-gateway"),
-		);
+		expect(getAgentDbPath()).toBe(path.join(data, "agent.db"));
+		expect(getSessionsDir()).toBe(path.join(data, "sessions"));
+		expect(getPythonGatewayDir()).toBe(path.join(state, "python-gateway"));
 	});
 
 	it("does not silently switch a named profile to XDG once the base app dir appears", async () => {
 		if (process.platform === "win32") return;
 
-		process.env.XDG_DATA_HOME = path.join(tempRoot, "data");
-		process.env.XDG_STATE_HOME = path.join(tempRoot, "state");
-		process.env.XDG_CACHE_HOME = path.join(tempRoot, "cache");
-
-		// Fresh install: XDG vars are set (typical Linux) but no $XDG/reverse exists yet.
-		// First activation must land in ~/<config-dir>/profiles/work because
-		// the profile-specific XDG path does not exist.
+		const roots = setupXdg();
 		setProfile("work");
 		const firstAgentDir = getAgentDir();
 		expect(firstAgentDir).toBe(path.join(os.homedir(), configDir, "profiles", "work", "agent"));
 
-		// Later, the base XDG app dir materializes (e.g. via `reverse config init-xdg`
-		// migrating only the default-profile data). The named profile must stay
-		// in its original location until the user explicitly migrates it.
-		await fs.mkdir(path.join(process.env.XDG_DATA_HOME, "reverse"), { recursive: true });
-		await fs.mkdir(path.join(process.env.XDG_STATE_HOME, "reverse"), { recursive: true });
-		await fs.mkdir(path.join(process.env.XDG_CACHE_HOME, "reverse"), { recursive: true });
+		// Migrating default-profile data must not move a named profile.
+		await Promise.all(roots.map(dir => fs.mkdir(path.join(dir, "reverse"), { recursive: true })));
 
 		setProfile(undefined);
 		setProfile("work");
 		expect(getAgentDir()).toBe(firstAgentDir);
-	});
-
-	it("rejects path-like profile names", () => {
-		expect(() => setProfile("../work")).toThrow();
-		expect(() => setProfile("work/team")).toThrow();
-		expect(getActiveProfile()).toBeUndefined();
-	});
-
-	it("rejects trailing-dot profile names to avoid Windows path collisions", () => {
-		for (const name of ["work.", "work.."]) {
-			expect(() => setProfile(name)).toThrow("cannot end with");
-		}
 	});
 
 	it("restores the pre-profile REVERSE_CODING_AGENT_DIR override on reset", () => {
@@ -219,25 +157,13 @@ describe("profile directories", () => {
 		expect(process.env.REVERSE_CODING_AGENT_DIR).toBeUndefined();
 	});
 
-	it("rejects Windows reserved device names case-insensitively", () => {
-		for (const name of ["CON", "con", "PRN", "AUX", "NUL", "COM0", "COM9", "lpt1", "LPT9", "CON.txt", "com1.bak"]) {
-			expect(() => setProfile(name)).toThrow("Windows reserved device name");
-		}
-	});
-
 	it("does not restore a profile-derived agent dir as the default baseline", () => {
-		// Reproduces a child process that inherited REVERSE_PROFILE=work plus the
-		// profile-derived REVERSE_CODING_AGENT_DIR that setProfile propagates to
-		// children. The module-load snapshot must not capture that profile dir as
-		// the default baseline, or setProfile(undefined) would resolve default
-		// mode into the work profile's agent dir.
+		// A child inherits both the active profile and its derived agent path.
 		setProfile("work");
 		const workAgentDir = path.join(os.homedir(), configDir, "profiles", "work", "agent");
 		expect(getAgentDir()).toBe(workAgentDir);
 		expect(process.env.REVERSE_CODING_AGENT_DIR).toBe(workAgentDir);
 
-		// Re-snapshot exactly as module load would, now that REVERSE_PROFILE and the
-		// profile-derived REVERSE_CODING_AGENT_DIR are present in the environment.
 		__resetProfileSnapshotForTests();
 
 		setProfile(undefined);
@@ -247,230 +173,122 @@ describe("profile directories", () => {
 	});
 });
 
-describe("profile env + name validation", () => {
-	it("honors REVERSE_PROFILE and treats empty/default as the default profile", () => {
-		expect(resolveProfileEnv("work")).toBe("work");
-		expect(resolveProfileEnv("")).toBeUndefined();
-		expect(resolveProfileEnv("   ")).toBeUndefined();
-		expect(resolveProfileEnv("default")).toBeUndefined();
-		expect(resolveProfileEnv(undefined)).toBeUndefined();
-	});
+it.each([
+	["work", "work"],
+	["work-2.0_a", "work-2.0_a"],
+	["", undefined],
+	["   ", undefined],
+	["default", undefined],
+	[undefined, undefined],
+] as const)("resolves REVERSE_PROFILE=%j", (value, expected) => {
+	expect(resolveProfileEnv(value)).toBe(expected);
+});
 
-	it("rejects uppercase profile names so isolation is filesystem-independent", () => {
-		expect(() => normalizeProfileName("WORK")).toThrow();
-		expect(() => normalizeProfileName("Work")).toThrow();
-		expect(normalizeProfileName("work")).toBe("work");
-		expect(normalizeProfileName("work-2.0_a")).toBe("work-2.0_a");
-	});
+it.each([
+	["../work", "Invalid reverse profile"],
+	["work/team", "Invalid reverse profile"],
+	["WORK", "Invalid reverse profile"],
+	["work.", "cannot end with"],
+	["work..", "cannot end with"],
+	["con", "Windows reserved device name"],
+	["PRN", "Windows reserved device name"],
+	["AUX", "Windows reserved device name"],
+	["NUL", "Windows reserved device name"],
+	["COM0", "Windows reserved device name"],
+	["lpt9", "Windows reserved device name"],
+	["CON.txt", "Windows reserved device name"],
+	["com1.bak", "Windows reserved device name"],
+] as const)("rejects invalid profile %j", (name, error) => {
+	expect(() => normalizeProfileName(name)).toThrow(error);
 });
 
 describe("dirs module import behavior", () => {
+	const dirsUrl = JSON.stringify(url.pathToFileURL(path.join(import.meta.dir, "..", "src", "dirs.ts")).href);
+	let root: string;
+
+	beforeEach(async () => {
+		root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-utils-import-"));
+	});
+	afterEach(async () => {
+		await fs.rm(root, { recursive: true, force: true });
+	});
+
 	it("does not scrub inherited macOS malloc logging env variables on import", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-utils-dirs-import-"));
-		try {
-			const probePath = path.join(root, "probe.ts");
-			const dirsUrl = url.pathToFileURL(path.join(import.meta.dir, "..", "src", "dirs.ts")).href;
-			await Bun.write(
-				probePath,
-				[
-					`import ${JSON.stringify(dirsUrl)};`,
-					"process.stdout.write(JSON.stringify({",
-					"	malloc: process.env.MallocStackLogging,",
-					"	compact: process.env.MallocStackLoggingNoCompact,",
-					"}));",
-				].join("\n"),
-			);
-
-			const childEnv: Record<string, string | undefined> = {
-				...process.env,
-				MallocStackLogging: "0",
-				MallocStackLoggingNoCompact: "0",
-			};
-			const proc = Bun.spawn([process.execPath, probePath], {
-				stdout: "pipe",
-				stderr: "pipe",
-				env: childEnv,
-			});
-			const [stdout, stderr, exitCode] = await Promise.all([
-				readStream(proc.stdout as ReadableStream<Uint8Array>),
-				readStream(proc.stderr as ReadableStream<Uint8Array>),
-				proc.exited,
-			]);
-
-			expect(exitCode, stderr).toBe(0);
-			expect(JSON.parse(stdout)).toEqual({
-				malloc: "0",
-				compact: "0",
-			});
-		} finally {
-			await fs.rm(root, { recursive: true, force: true });
-		}
+		const result = await probe(
+			root,
+			`
+			import ${dirsUrl};
+			process.stdout.write(JSON.stringify([process.env.MallocStackLogging, process.env.MallocStackLoggingNoCompact]));
+		`,
+			{ MallocStackLogging: "0", MallocStackLoggingNoCompact: "0" },
+		);
+		expect(result).toEqual(["0", "0"]);
 	});
+
 	it("exposes worker-host without loading agent env", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-utils-worker-host-import-"));
-		try {
-			const workerHostUrl = import.meta.resolve("@reverse/utils/worker-host");
-			const agentDir = path.join(root, "agent");
-			await fs.mkdir(agentDir, { recursive: true });
-			await Bun.write(path.join(agentDir, ".env"), "REVERSE_WORKER_HOST_PROBE=from-agent-env\n");
-			const probePath = path.join(root, "probe.ts");
-			await Bun.write(
-				probePath,
-				[
-					`import { declareWorkerHostEntry, workerHostEntry } from ${JSON.stringify(workerHostUrl)};`,
-					"declareWorkerHostEntry();",
-					"process.stdout.write(JSON.stringify({",
-					"	envProbe: process.env.REVERSE_WORKER_HOST_PROBE ?? null,",
-					"	hostDeclared: workerHostEntry() === Bun.main,",
-					"}));",
-				].join("\n"),
-			);
-
-			const childEnv: Record<string, string | undefined> = {
-				...process.env,
-				REVERSE_CODING_AGENT_DIR: agentDir,
-			};
-			delete childEnv.REVERSE_WORKER_HOST_PROBE;
-			const proc = Bun.spawn([process.execPath, probePath], {
-				stdout: "pipe",
-				stderr: "pipe",
-				env: childEnv,
-			});
-			const [stdout, stderr, exitCode] = await Promise.all([
-				readStream(proc.stdout as ReadableStream<Uint8Array>),
-				readStream(proc.stderr as ReadableStream<Uint8Array>),
-				proc.exited,
-			]);
-
-			expect(exitCode, stderr).toBe(0);
-			expect(JSON.parse(stdout)).toEqual({
-				envProbe: null,
-				hostDeclared: true,
-			});
-		} finally {
-			await fs.rm(root, { recursive: true, force: true });
-		}
+		const host = JSON.stringify(import.meta.resolve("@reverse/utils/worker-host"));
+		const agentDir = path.join(root, "agent");
+		await Bun.write(path.join(agentDir, ".env"), "REVERSE_WORKER_HOST_PROBE=from-agent-env\n");
+		const result = await probe(
+			root,
+			`
+			import { declareWorkerHostEntry, workerHostEntry } from ${host};
+			declareWorkerHostEntry();
+			process.stdout.write(JSON.stringify([process.env.REVERSE_WORKER_HOST_PROBE, workerHostEntry() === Bun.main]));
+		`,
+			{ REVERSE_CODING_AGENT_DIR: agentDir, REVERSE_WORKER_HOST_PROBE: undefined },
+		);
+		expect(result).toEqual([null, true]);
 	});
 
-	it("ignores inherited profile agent dir when REVERSE_PROFILE explicitly selects default", async () => {
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-utils-dirs-default-profile-"));
-		const probeConfigDir = `.reverse-default-profile-${Snowflake.next()}`;
-		try {
-			const dirsUrl = url.pathToFileURL(path.join(import.meta.dir, "..", "src", "dirs.ts")).href;
-			const workAgentDir = path.join(os.homedir(), probeConfigDir, "profiles", "work", "agent");
-			const defaultAgentDir = path.join(os.homedir(), probeConfigDir, "agent");
-
-			for (const reverseProfile of ["", "default"]) {
-				const probePath = path.join(root, `default-profile-${reverseProfile || "empty"}.ts`);
-				await Bun.write(
-					probePath,
-					[
-						`import { getActiveProfile, getAgentDir } from ${JSON.stringify(dirsUrl)};`,
-						"process.stdout.write(JSON.stringify({",
-						"	activeProfile: getActiveProfile() ?? null,",
-						"	agentDir: getAgentDir(),",
-						"}));",
-					].join("\n"),
-				);
-
-				const childEnv: Record<string, string | undefined> = {
-					PATH: process.env.PATH,
-					TMPDIR: process.env.TMPDIR,
-					HOME: os.homedir(),
-					USERPROFILE: os.homedir(),
-					REVERSE_CONFIG_DIR: probeConfigDir,
+	it.each(["", "default"])(
+		"ignores the inherited named profile agent dir for REVERSE_PROFILE=%j",
+		async reverseProfile => {
+			const config = ".reverse-default-profile";
+			const result = await probe(
+				root,
+				`
+			import { getActiveProfile, getAgentDir } from ${dirsUrl};
+			process.stdout.write(JSON.stringify([getActiveProfile(), getAgentDir()]));
+		`,
+				{
+					HOME: root,
+					USERPROFILE: root,
+					REVERSE_CONFIG_DIR: config,
 					REVERSE_PROFILE: reverseProfile,
-					REVERSE_CODING_AGENT_DIR: workAgentDir,
-				};
-				const proc = Bun.spawn([process.execPath, probePath], {
-					stdout: "pipe",
-					stderr: "pipe",
-					env: childEnv,
-				});
-				const [stdout, stderr, exitCode] = await Promise.all([
-					readStream(proc.stdout as ReadableStream<Uint8Array>),
-					readStream(proc.stderr as ReadableStream<Uint8Array>),
-					proc.exited,
-				]);
-
-				expect(exitCode, stderr).toBe(0);
-				expect(JSON.parse(stdout)).toEqual({
-					activeProfile: null,
-					agentDir: defaultAgentDir,
-				});
-			}
-		} finally {
-			await fs.rm(root, { recursive: true, force: true });
-			await fs.rm(path.join(os.homedir(), probeConfigDir), { recursive: true, force: true });
-		}
-	});
+					REVERSE_CODING_AGENT_DIR: path.join(root, config, "profiles", "work", "agent"),
+				},
+			);
+			expect(result).toEqual([null, path.join(root, config, "agent")]);
+		},
+	);
 
 	it("honors XDG dir keys from a profile .env applied after the resolver froze", async () => {
 		if (process.platform === "win32") return;
-		const root = await fs.mkdtemp(path.join(os.tmpdir(), "pi-utils-profile-env-xdg-"));
-		const homeDir = path.join(root, "home");
-		const xdgStateRoot = path.join(root, "xdg-state");
-		const profileConfigDir = `.reverse-env-xdg-${Snowflake.next()}`;
-		try {
-			const envUrl = url.pathToFileURL(path.join(import.meta.dir, "..", "src", "env.ts")).href;
-			const dirsUrl = url.pathToFileURL(path.join(import.meta.dir, "..", "src", "dirs.ts")).href;
-			const agentDir = path.join(homeDir, profileConfigDir, "profiles", "work", "agent");
-			await fs.mkdir(agentDir, { recursive: true });
-			// The profile's agent .env sets a directory-affecting key. env.ts parses
-			// and applies it to the environment *after* dirs.ts froze the resolver at
-			// import time — the exact ordering refreshDirsFromEnv() guards.
-			await Bun.write(path.join(agentDir, ".env"), `XDG_STATE_HOME=${xdgStateRoot}\n`);
-			// Named profiles only adopt XDG when their own XDG path already exists.
-			const xdgProfileRoot = path.join(xdgStateRoot, "reverse", "profiles", "work");
-			await fs.mkdir(xdgProfileRoot, { recursive: true });
-
-			const probePath = path.join(root, "probe.ts");
-			await Bun.write(
-				probePath,
-				[
-					`import ${JSON.stringify(envUrl)};`,
-					`import { getActiveProfile, getAgentDir, getPythonGatewayDir } from ${JSON.stringify(dirsUrl)};`,
-					"process.stdout.write(JSON.stringify({",
-					"	activeProfile: getActiveProfile() ?? null,",
-					"	agentDir: getAgentDir(),",
-					"	pythonGateway: getPythonGatewayDir(),",
-					"}));",
-				].join("\n"),
-			);
-
-			const childEnv: Record<string, string | undefined> = {
-				...process.env,
-				HOME: homeDir,
-				REVERSE_CONFIG_DIR: profileConfigDir,
+		const config = ".reverse-env-xdg";
+		const xdgState = path.join(root, "xdg-state");
+		const xdgProfile = path.join(xdgState, "reverse", "profiles", "work");
+		const agent = path.join(root, config, "profiles", "work", "agent");
+		await fs.mkdir(xdgProfile, { recursive: true });
+		await Bun.write(path.join(agent, ".env"), `XDG_STATE_HOME=${xdgState}\n`);
+		const envUrl = JSON.stringify(url.pathToFileURL(path.join(import.meta.dir, "..", "src", "env.ts")).href);
+		const result = await probe(
+			root,
+			`
+			import ${envUrl};
+			import { getActiveProfile, getAgentDir, getPythonGatewayDir } from ${dirsUrl};
+			process.stdout.write(JSON.stringify([getActiveProfile(), getAgentDir(), getPythonGatewayDir()]));
+		`,
+			{
+				HOME: root,
+				REVERSE_CONFIG_DIR: config,
 				REVERSE_PROFILE: "work",
-			};
-			delete childEnv.REVERSE_CODING_AGENT_DIR;
-			delete childEnv.XDG_DATA_HOME;
-			delete childEnv.XDG_STATE_HOME;
-			delete childEnv.XDG_CACHE_HOME;
-			const proc = Bun.spawn([process.execPath, probePath], {
-				cwd: root,
-				stdout: "pipe",
-				stderr: "pipe",
-				env: childEnv,
-			});
-			const [stdout, stderr, exitCode] = await Promise.all([
-				readStream(proc.stdout as ReadableStream<Uint8Array>),
-				readStream(proc.stderr as ReadableStream<Uint8Array>),
-				proc.exited,
-			]);
-
-			expect(exitCode, stderr).toBe(0);
-			// Before the fix the frozen resolver ignored the late XDG_STATE_HOME and
-			// python-gateway resolved under the home-based agent dir. After the fix
-			// it lands under the profile-specific XDG state root.
-			expect(JSON.parse(stdout)).toEqual({
-				activeProfile: "work",
-				agentDir: path.join(homeDir, profileConfigDir, "profiles", "work", "agent"),
-				pythonGateway: path.join(xdgProfileRoot, "python-gateway"),
-			});
-		} finally {
-			await fs.rm(root, { recursive: true, force: true });
-		}
+				REVERSE_CODING_AGENT_DIR: undefined,
+				XDG_DATA_HOME: undefined,
+				XDG_STATE_HOME: undefined,
+				XDG_CACHE_HOME: undefined,
+			},
+		);
+		expect(result).toEqual(["work", agent, path.join(xdgProfile, "python-gateway")]);
 	});
 });

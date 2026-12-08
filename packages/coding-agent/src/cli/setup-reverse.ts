@@ -22,7 +22,8 @@ import * as path from "node:path";
 import * as readline from "node:readline";
 import { $which, APP_NAME, getMCPConfigPath, getProjectDir, WhichCachePolicy, type WhichOptions } from "@reverse/utils";
 import chalk from "@reverse/utils/chalk";
-import { theme } from "@reverse/tui/theme";
+import { currentTheme } from "@reverse/tui/theme/runtime";
+const theme = currentTheme() as unknown as { status?: { error?: string; success?: string } } | undefined;
 import { getCachedReadOnlySettings, getEffectiveLocale, loadEffectiveSettings } from "../config/persisted-locale";
 import { isSettingsInitialized, settings, type Settings } from "../config/settings";
 import {
@@ -383,7 +384,7 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 				...(deps.env ?? (isSyntheticWhich ? {} : process.env)),
 				REVERSE_CODING_AGENT_DIR: deps.agentDir,
 			}
-		: deps.env;
+		: (deps.env ?? (isSyntheticWhich ? {} : undefined));
 	const statuses = checkToolRequirements(toolRequirements, {
 		platform: requestedPlatform,
 		which,

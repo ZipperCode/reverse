@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import * as os from "node:os";
-import { ImageUrlService, LiveImageUrlService } from "@reverse/coding-agent/blob-broker/service";
+import { LiveImageUrlService } from "@reverse/coding-agent/blob-broker/live-service";
+import { ImageUrlService } from "@reverse/coding-agent/blob-broker/service";
 import { Settings } from "@reverse/coding-agent/config/settings";
 
 import { cfgImagesUrlsEnabled, cfgImagesUrlsTtlHours } from "@reverse/coding-agent/blob-broker/settings";

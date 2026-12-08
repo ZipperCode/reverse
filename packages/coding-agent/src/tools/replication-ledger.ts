@@ -2,7 +2,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, ToolApprovalDecision } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { getProjectDir, prompt } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { EvidenceStore } from "../evidence/store";
 import replicationLedgerDescription from "../prompts/tools/replication-ledger.md" with { type: "text" };
 import { ReverseWorkflowStore } from "../reverse-workflow/store";
@@ -50,12 +50,12 @@ const specItemInputSchema = type({
 	"id?": type("string").describe("Optional stable spec item ID; defaults to deterministic hash of layer + target"),
 	feature: type("string").describe("Business module or feature slug, e.g. 'auth.login', 'order.export'"),
 	layer: layerEnum.describe("Blueprint layer: ui_surface, feature_flow, interface_contract, or persistence_effect"),
-	target: type("string").describe("Canonical target coordinate, e.g. 'route:/orders', 'POST /api/v1/orders', 'ipc:export'"),
+	target: type("string").describe(
+		"Canonical target coordinate, e.g. 'route:/orders', 'POST /api/v1/orders', 'ipc:export'",
+	),
 	title: type("string").describe("Concise title describing the behavior or surface to replicate"),
 	"description?": type("string").describe("Detailed behavioral/visual/protocol specification notes"),
-	"required_cases?": caseKindEnum
-		.array()
-		.describe("Required evidence scenarios (default ['happy_path'])"),
+	"required_cases?": caseKindEnum.array().describe("Required evidence scenarios (default ['happy_path'])"),
 	"min_assurance?": assuranceEnum.describe("Minimum evidence assurance tier required for completeness"),
 	"required_artifacts?": artifactKindEnum
 		.array()
@@ -133,7 +133,9 @@ function formatEvaluationMarkdown(evaluation: ReplicationLedgerEvaluation): stri
 		lines.push("");
 		lines.push("## Open Gaps");
 		for (const gap of evaluation.open_gaps.slice(0, 30)) {
-			lines.push(`- \`${gap.item_id}\` (\`${gap.feature}\` / \`${gap.layer}\` / \`${gap.target}\`): ${gap.gaps.join("; ")}`);
+			lines.push(
+				`- \`${gap.item_id}\` (\`${gap.feature}\` / \`${gap.layer}\` / \`${gap.target}\`): ${gap.gaps.join("; ")}`,
+			);
 		}
 		if (evaluation.open_gaps.length > 30) {
 			lines.push(`- _...and ${evaluation.open_gaps.length - 30} more gap entries._`);
@@ -142,9 +144,7 @@ function formatEvaluationMarkdown(evaluation: ReplicationLedgerEvaluation): stri
 	return lines.join("\n");
 }
 
-export class ReplicationLedgerTool
-	implements AgentTool<typeof replicationLedgerSchema, ReplicationLedgerDetails>
-{
+export class ReplicationLedgerTool implements AgentTool<typeof replicationLedgerSchema, ReplicationLedgerDetails> {
 	readonly name = "replication_ledger";
 	readonly label = "Replication Evidence Ledger";
 	readonly summary =

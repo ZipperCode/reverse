@@ -8,22 +8,17 @@ import {
 import { buildModel } from "@reverse/catalog/build";
 import { Effort } from "@reverse/catalog/effort";
 import { defaultSupportedEffort } from "@reverse/catalog/model-thinking";
-import type { Model } from "@reverse/catalog/types";
+import { spec } from "./helpers/ucatalog2";
 
-function buildModular(id: string): Model<"openai-completions"> {
-	return buildModel({
-		id,
-		name: id,
-		api: "openai-completions",
-		provider: "modular",
-		baseUrl: "https://api.modular.com/v1",
-		reasoning: true,
-		input: ["text", "image"],
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: 1048576,
-		maxTokens: null,
-	});
-}
+const buildModular = (id: string) =>
+	buildModel(
+		spec("openai-completions", "modular", id, {
+			baseUrl: "https://api.modular.com/v1",
+			reasoning: true,
+			input: ["text", "image"],
+			contextWindow: 1048576,
+		}),
+	);
 
 /** The Chat Completions body reverse sends for `id` with thinking at `effort`, or off. */
 function requestBody(id: string, effort: Effort | "off"): Record<string, unknown> {

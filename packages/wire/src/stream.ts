@@ -18,3 +18,6 @@ export interface StreamChatMessage {
 	/** Set when the streamer sent it. */
 	host?: boolean;
 }
+
+export const STREAM_AUTH_PROVIDER = "stencil";
+export const STREAM_AUTH_ENV = "STENCIL_API_KEY";

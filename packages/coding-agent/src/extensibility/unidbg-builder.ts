@@ -11,7 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { $which } from "@reverse/utils";
-import { resolveStdioSpawnCommand } from "../mcp/transports/stdio";
+import { resolveStdioSpawnCommand } from "../mcp/host/stdio-upstream";
 import { inspectUnidbg } from "./unidbg-detect";
 
 export interface JdkValidationResult {
@@ -47,7 +47,11 @@ export interface UnidbgBuildResult {
  * 优先级：显式 javaHome 参数 > env.UNIDBG_JAVA_HOME > env.JAVA_HOME > PATH。
  * 显式或专用环境变量指定了无效路径仍直接拒绝，不静默 fallback。
  */
-export function validateJdk8(javaHome?: string, env: NodeJS.ProcessEnv = process.env): JdkValidationResult {
+export function validateJdk8(
+	javaHome?: string,
+	env: NodeJS.ProcessEnv = process.env,
+	whichFn?: (cmd: string, options?: { PATH?: string }) => string | null,
+): JdkValidationResult {
 	let javaBin: string | null = null;
 	let targetHome: string | undefined;
 
@@ -73,7 +77,7 @@ export function validateJdk8(javaHome?: string, env: NodeJS.ProcessEnv = process
 	}
 
 	if (!javaBin && !targetHome) {
-		javaBin = $which("java", { PATH: env.PATH ?? "" });
+		javaBin = (whichFn ?? $which)("java", { PATH: env.PATH ?? "" });
 	}
 
 	if (!javaBin || !fs.existsSync(javaBin)) {
@@ -300,10 +304,11 @@ export async function buildUnidbg(options: UnidbgBuildOptions = {}): Promise<Uni
 	);
 	options.onLog?.(`Building Unidbg via ${mavenBin} ${args.join(" ")} (JDK: ${jdkCheck.version})...\n`);
 
-	const resolvedCmd = await resolveStdioSpawnCommand(
-		{ type: "stdio", command: mavenBin, args },
-		{ cwd: targetDir, env, platform: process.platform },
-	);
+	const resolvedCmd = await resolveStdioSpawnCommand(mavenBin, args, {
+		cwd: targetDir,
+		env,
+		platform: process.platform,
+	});
 
 	if (options.signal?.aborted) {
 		if (tempDir && fs.existsSync(tempDir)) {
@@ -323,11 +328,12 @@ export async function buildUnidbg(options: UnidbgBuildOptions = {}): Promise<Uni
 	const { promise, resolve } = Promise.withResolvers<UnidbgBuildResult>();
 	let output = "";
 
-	const child = spawn(resolvedCmd.cmd[0], resolvedCmd.cmd.slice(1), {
+	const isWinBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedCmd[0] ?? "");
+	const child = spawn(resolvedCmd[0]!, resolvedCmd.slice(1), {
 		cwd: targetDir,
 		env,
-		windowsVerbatimArguments: resolvedCmd.windowsVerbatimArguments,
-		windowsHide: resolvedCmd.windowsHide,
+		windowsHide: true,
+		...(isWinBatch ? { shell: true } : {}),
 		stdio: ["ignore", "pipe", "pipe"],
 	});
 

@@ -28,6 +28,8 @@ import {
 	isSimpleIR,
 	keyOf,
 	markThisOnlyResolver,
+	mergeObjects,
+	type ObjectIR,
 	type PropIR,
 	parseDef,
 	type TupleIR,
@@ -545,11 +547,32 @@ class Ctx implements NarrowContext {
 	}
 }
 
+/** Errors a filter/narrow predicate step reported, configured for the schema; undefined when it passed. */
+function predicateStepErrors(
+	result: unknown,
+	ctx: Ctx,
+	predicate: { readonly name: string },
+	value: unknown,
+	fallbackExpectation: string,
+	errorConfig: ErrorConfig | undefined,
+): ReverseErrors | undefined {
+	if (result instanceof ReverseErrors) return errorConfig === undefined ? result : result.configure(errorConfig);
+	if (ctx.errors) return errorConfig === undefined ? ctx.errors : ctx.errors.configure(errorConfig);
+	if (result) return undefined;
+	const fnName = ctx.expectation === undefined ? predicate.name : undefined;
+	return ReverseErrors.single(
+		[],
+		ctx.expectation ?? (fnName ? `valid according to ${fnName}` : fallbackExpectation),
+		value,
+		errorConfig,
+	);
+}
+
 type Validator = (data: unknown, path?: readonly PropertyKey[]) => unknown;
 type Allows = (data: unknown) => data is unknown;
 
-const kBase = Symbol("reversetype.base");
-const kSteps = Symbol("reversetype.steps");
+const kBase = Symbol("omptype.base");
+const kSteps = Symbol("omptype.steps");
 
 const EMPTY_STEPS: Step[] = [];
 const EMPTY_META: TypeMeta = {};
@@ -1068,7 +1091,7 @@ Object.defineProperty(typeMethods, "~standard", {
 		};
 		return {
 			version: 1,
-			vendor: "reversetype",
+			vendor: "omptype",
 			validate: (value: unknown): StandardSchemaV1.Result<unknown> => {
 				const out = this.run(value);
 				return out instanceof ReverseErrors
@@ -1179,19 +1202,15 @@ function makeType(ir: IR, steps: Step[], meta: TypeMeta): unknown {
 					for (const step of steps) {
 						if (step.kind !== "filter") continue;
 						const ctx = new Ctx(data, contextPath);
-						const result = step.fn(data, ctx);
-						if (result instanceof ReverseErrors)
-							return errorConfig === undefined ? result : result.configure(errorConfig);
-						if (ctx.errors) return errorConfig === undefined ? ctx.errors : ctx.errors.configure(errorConfig);
-						if (!result) {
-							return ReverseErrors.single(
-								[],
-								ctx.expectation ??
-									(step.fn.name ? `valid according to ${step.fn.name}` : "valid (input predicate failed)"),
-								data,
-								errorConfig,
-							);
-						}
+						const errors = predicateStepErrors(
+							step.fn(data, ctx),
+							ctx,
+							step.fn,
+							data,
+							"valid (input predicate failed)",
+							errorConfig,
+						);
+						if (errors) return errors;
 					}
 					let out = base(data);
 					if (out instanceof ReverseErrors) return out;
@@ -1199,20 +1218,15 @@ function makeType(ir: IR, steps: Step[], meta: TypeMeta): unknown {
 						if (step.kind === "filter") continue;
 						const ctx = new Ctx(out, contextPath);
 						if (step.kind === "narrow") {
-							const result = step.fn(out, ctx);
-							if (result instanceof ReverseErrors) {
-								return errorConfig === undefined ? result : result.configure(errorConfig);
-							}
-							if (ctx.errors) return errorConfig === undefined ? ctx.errors : ctx.errors.configure(errorConfig);
-							if (!result) {
-								return ReverseErrors.single(
-									[],
-									ctx.expectation ??
-										(step.fn.name ? `valid according to ${step.fn.name}` : "valid (narrow predicate failed)"),
-									out,
-									errorConfig,
-								);
-							}
+							const errors = predicateStepErrors(
+								step.fn(out, ctx),
+								ctx,
+								step.fn,
+								out,
+								"valid (narrow predicate failed)",
+								errorConfig,
+							);
+							if (errors) return errors;
 						} else {
 							try {
 								out = step.fn(out, ctx);
@@ -1530,7 +1544,7 @@ function getPathIR(ir: IR, requestedKey: unknown): IR {
 	let key = requestedKey;
 	if ((typeof key === "function" || (typeof key === "object" && key !== null)) && IR_BRAND in key) {
 		const keySchema = key as InternalType;
-		if (keySchema.ir.k === "symbol") key = Symbol.for("reversetype.index");
+		if (keySchema.ir.k === "symbol") key = Symbol.for("omptype.index");
 		else {
 			const arrayIndex: unknown = type.arrayIndex;
 			if (keySchema === arrayIndex) key = 0;
@@ -1715,8 +1729,6 @@ function arkJsonOf(ir: IR, ancestors = new Set<IR>()): unknown {
 	}
 }
 
-type ObjectIR = Extract<IR, { k: "object" }>;
-
 function requireObject(ir: IR, operation: string): ObjectIR {
 	if (ir.k !== "object") throw new ReverseTypeError(`${operation} requires an object schema`);
 	return ir;
@@ -1847,26 +1859,6 @@ function selectNodes(root: IR, kind: string): readonly SelectedNode[] {
 	return selected;
 }
 
-function mergeObjects(left: ObjectIR, right: ObjectIR): ObjectIR {
-	const props = [...left.props];
-	for (const prop of right.props) {
-		const index = props.findIndex(candidate => candidate.key === prop.key);
-		if (index < 0) props.push(prop);
-		else props[index] = prop;
-	}
-	return {
-		k: "object",
-		props,
-		index: right.index ?? left.index,
-		symbolIndex: right.symbolIndex ?? left.symbolIndex,
-		patternIndexes:
-			left.patternIndexes === undefined && right.patternIndexes === undefined
-				? undefined
-				: [...(left.patternIndexes ?? []), ...(right.patternIndexes ?? [])],
-		extras: right.extras === "keep" ? left.extras : right.extras,
-	};
-}
-
 function withShallowExtras(ir: IR, extras: ObjectIR["extras"]): IR {
 	if (ir.k === "object") return { ...ir, extras };
 	if (ir.k === "union") return { ...ir, members: ir.members.map(member => withShallowExtras(member, extras)) };
@@ -1965,7 +1957,7 @@ function intersectTuples(left: TupleIR, right: TupleIR): IR {
 	return { k: "tuple", prefix, variadic, postfix: [] };
 }
 
-const kIntersections = Symbol("reversetype.intersections");
+const kIntersections = Symbol("omptype.intersections");
 
 /** Deferred alias-pair intersections cached on the left node; cyclic references resolve to one node. */
 interface AliasIntersections {
@@ -2078,11 +2070,7 @@ function intersectResolved(a: IR, b: IR): IR {
 		return { k: "object", props, index, extras };
 	}
 	if (a.k === "string" && b.k === "string") {
-		const min = maxOf(a.min, b.min);
-		const max = minOf(a.max, b.max);
-		if (min !== undefined && max !== undefined && min > max) {
-			throw new ReverseTypeError("string length intersection is unsatisfiable");
-		}
+		const { min, max } = intersectLengthBounds(a, b, "string");
 		return { k: "string", min, max, url: a.url || b.url };
 	}
 	if (a.k === "number" && b.k === "number") {
@@ -2107,11 +2095,7 @@ function intersectResolved(a: IR, b: IR): IR {
 		};
 	}
 	if (a.k === "array" && b.k === "array") {
-		const min = maxOf(a.min, b.min);
-		const max = minOf(a.max, b.max);
-		if (min !== undefined && max !== undefined && min > max) {
-			throw new ReverseTypeError("array length intersection is unsatisfiable");
-		}
+		const { min, max } = intersectLengthBounds(a, b, "array");
 		return { k: "array", el: intersect(a.el, b.el), min, max };
 	}
 	if (a.k === "tuple" && b.k === "tuple") return intersectTuples(a, b);
@@ -2140,6 +2124,44 @@ function intersectResolved(a: IR, b: IR): IR {
 	return { k: "intersection", members };
 }
 
+/** Distinct required tags rule out subtyping in either direction. Use the
+ * first property so the proof doesn't skip predicates on earlier properties. */
+function hasDisjointStringTags(members: IR[]): boolean {
+	const first = members[0];
+	if (first?.k !== "object" || first.props.length === 0) return false;
+	const key = first.props[0].key;
+	const tags = new Set<string>();
+	for (const member of members) {
+		if (member.k !== "object") return false;
+		const prop = member.props[0];
+		if (prop === undefined || prop.key !== key || prop.opt) return false;
+		const value = prop.val;
+		if (value.k === "lit" && typeof value.v === "string") {
+			if (tags.has(value.v)) return false;
+			tags.add(value.v);
+		} else if (value.k === "union" && value.members.length !== 0) {
+			for (const tag of value.members) {
+				if (tag.k !== "lit" || typeof tag.v !== "string" || tags.has(tag.v)) return false;
+				tags.add(tag.v);
+			}
+		} else {
+			return false;
+		}
+	}
+	return true;
+}
+
+function keepUnionMember(member: IR, index: number, members: IR[]): boolean {
+	if (members.length < 2 || hasMorph(member)) return true;
+	for (let i = 0; i < members.length; i++) {
+		if (i === index) continue;
+		const candidate = members[i];
+		if (hasMorph(candidate) || !isSubtype(member, candidate)) continue;
+		if (!isSubtype(candidate, member) || i < index) return false;
+	}
+	return true;
+}
+
 /** Reduce parsed unions/intersections to their observable semantic form. */
 function normalizeIR(ir: IR): IR {
 	switch (ir.k) {
@@ -2149,6 +2171,7 @@ function normalizeIR(ir: IR): IR {
 			return members.slice(1).reduce(intersect, members[0]);
 		}
 		case "union": {
+			if (isSimpleIR(ir)) return ir;
 			const members: IR[] = [];
 			let changed = false;
 			for (let index = 0; index < ir.members.length; index++) {
@@ -2168,48 +2191,35 @@ function normalizeIR(ir: IR): IR {
 			}
 			if (
 				members.every(
-					member =>
+					(member): member is Extract<IR, { k: "lit" }> =>
 						member.k === "lit" &&
 						(member.v === null || (typeof member.v !== "object" && typeof member.v !== "function")),
 				)
 			) {
-				const pruned: IR[] = [];
+				let count = 0;
+				const values = new Set<unknown>();
 				for (const member of members) {
-					if (member.k === "lit" && pruned.some(candidate => candidate.k === "lit" && candidate.v === member.v)) {
+					// Keep the first equal literal, using === (NaN never matches).
+					if (!Number.isNaN(member.v) && values.has(member.v)) {
 						changed = true;
 					} else {
-						pruned.push(member);
+						values.add(member.v);
+						members[count++] = member;
 					}
 				}
-				if (pruned.length === 0) return { k: "never" };
-				if (pruned.length === 1) return pruned[0];
-				if (pruned.length === 2 && pruned.every(member => member.k === "lit" && typeof member.v === "boolean")) {
-					return { k: "boolean" };
-				}
-				return changed ? { ...ir, members: pruned } : ir;
+				members.length = count;
+				if (count === 0) return { k: "never" };
+				if (count === 1) return members[0];
+				if (count === 2 && members.every(member => typeof member.v === "boolean")) return { k: "boolean" };
+				return changed ? { ...ir, members } : ir;
 			}
-			const pruned = members.filter(
-				(member, index) =>
-					!members.some(
-						(candidate, candidateIndex) =>
-							candidateIndex !== index &&
-							!hasMorph(member) &&
-							!hasMorph(candidate) &&
-							isSubtype(member, candidate) &&
-							(!isSubtype(candidate, member) || candidateIndex < index),
-					),
-			);
+			const pruned = hasDisjointStringTags(members) ? members : members.filter(keepUnionMember);
 			if (pruned.length === 0) return { k: "never" };
 			if (pruned.length === 1) return pruned[0];
 			if (pruned.length === 2 && pruned.every(member => member.k === "lit" && typeof member.v === "boolean")) {
 				return { k: "boolean" };
 			}
-			if (
-				!changed &&
-				!pruned.some(member => member.k === "alias") &&
-				pruned.length === ir.members.length &&
-				pruned.every((member, index) => member === ir.members[index])
-			) {
+			if (!changed && pruned.length === ir.members.length && !pruned.some(member => member.k === "alias")) {
 				return ir;
 			}
 			return { ...ir, members: pruned };
@@ -2359,7 +2369,18 @@ function isSubtype(source: IR, target: IR, seen = new WeakMap<IR, Set<IR>>()): b
 	if (target.k === "union") return target.members.some(member => isSubtype(source, member, seen));
 	if (target.k === "intersection") return target.members.every(member => isSubtype(source, member, seen));
 	if (source.k === "intersection") return source.members.some(member => isSubtype(member, target, seen));
-	if (source.k === "lit") return !(walk(target, source.v) instanceof ReverseErrors);
+	if (source.k === "lit") {
+		// Primitive unit comparisons need neither validation errors nor paths.
+		if (target.k === "null") return source.v === null;
+		if (target.k === "undefined") return source.v === undefined;
+		if (
+			target.k === "lit" &&
+			(target.v === null || (typeof target.v !== "object" && typeof target.v !== "function"))
+		) {
+			return source.v === target.v;
+		}
+		return !(walk(target, source.v) instanceof ReverseErrors);
+	}
 	if (source.k === "refine") return isSubtype(source.base, target, seen);
 	if (source.k === "morph") return isSubtype(source.out ?? source.input, target, seen);
 	if (source.k === "sub") return isSubtype(source.schema.ir, target, seen);
@@ -2441,6 +2462,20 @@ function irEquals(left: IR, right: IR): boolean {
 	return isSubtype(left, right) && isSubtype(right, left);
 }
 
+/** Tightest common length bounds of two string/array schemas; throws when they cannot overlap. */
+function intersectLengthBounds(
+	a: { min?: number; max?: number },
+	b: { min?: number; max?: number },
+	kind: "string" | "array",
+): { min: number | undefined; max: number | undefined } {
+	const min = maxOf(a.min, b.min);
+	const max = minOf(a.max, b.max);
+	if (min !== undefined && max !== undefined && min > max) {
+		throw new ReverseTypeError(`${kind} length intersection is unsatisfiable`);
+	}
+	return { min, max };
+}
+
 function maxOf(a: number | undefined, b: number | undefined): number | undefined {
 	if (a === undefined) return b;
 	if (b === undefined) return a;
@@ -2480,7 +2515,7 @@ interface GenericMeta {
 	instantiateIR(arguments_: readonly IR[]): IR;
 }
 
-const GENERIC_META = Symbol("reversetype.generic");
+const GENERIC_META = Symbol("omptype.generic");
 
 /** Callable runtime generic returned by `type("<t>", def)` and `type.generic(...)`. */
 export type Generic = (...arguments_: readonly unknown[]) => BaseType;
@@ -3728,7 +3763,7 @@ export type ScopedBuilder = (<const definition>(
 ) => FluentType<InferDef<definition>, InferDefIn<definition>>) &
 	typeof type;
 
-const MODULE_SCOPE = Symbol("reversetype.moduleScope");
+const MODULE_SCOPE = Symbol("omptype.moduleScope");
 
 interface RuntimeModule extends Record<string, BaseType | RuntimeModule> {
 	readonly [MODULE_SCOPE]: TypeScope;
@@ -3980,7 +4015,7 @@ function buildScope(aliases: Record<string, unknown>, options?: ScopeOptions): T
 export type BaseType = FluentType<unknown, unknown>;
 
 /**
- * Minimal structural constraint matching any reversetype schema.
+ * Minimal structural constraint matching any omptype schema.
  *
  * `FluentType`'s recursive fluent surface makes `T extends FluentType<...>`
  * checks descend until TypeScript's depth limiter reports spurious

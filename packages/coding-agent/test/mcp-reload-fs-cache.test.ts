@@ -5,9 +5,9 @@ import * as path from "node:path";
 import { clearCache, readFile } from "@reverse/coding-agent/capability/fs";
 import type { MCPServerConfig } from "@reverse/coding-agent/mcp/types";
 import { MCPCommandController } from "@reverse/coding-agent/modes/controllers/mcp-command-controller";
-import { initTheme } from "@reverse/tui/theme";
 import { getMCPConfigPath, getProjectDir, removeWithRetries, setProjectDir } from "@reverse/utils";
 import { createInteractiveModeContext, createMcpManagerStub } from "./helpers/interactive-mode-context";
+import { initTheme } from "../src/ui/theme/service";
 
 const originalProjectDir = getProjectDir();
 

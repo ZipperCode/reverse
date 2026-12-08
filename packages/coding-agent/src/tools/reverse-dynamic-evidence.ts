@@ -1,7 +1,7 @@
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import type { OutputMeta } from "@reverse/tui/tools/output-meta";
+import type { OutputMeta } from "./output-meta";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
 import reverseDynamicEvidenceDescription from "../prompts/tools/reverse-dynamic-evidence.md" with { type: "text" };

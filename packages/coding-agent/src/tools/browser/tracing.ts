@@ -3,7 +3,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import { Snowflake } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "../tool-errors";
 import type { CDPSession, Page } from "puppeteer-core";
 import { resolveToCwd } from "../path-utils";
 

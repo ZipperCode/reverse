@@ -1,19 +1,17 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import {
-	getGroupLabel,
-	getSettingsForTab,
-	getTabLead,
-	getTabMetadata,
-	type SettingDef,
-	type SettingsHost,
-} from "@reverse/tui/overlays/settings-defs";
-import { SettingsSelectorComponent } from "@reverse/tui/overlays/settings-selector";
-import { initTheme } from "@reverse/tui/theme";
+import { getSettingsForTab, type SettingDef, type SettingsHost } from "@reverse/coding-agent/config/settings-defs";
+import { createRoot, type UiNode } from "@reverse/tui";
+import { paintNode } from "@reverse/tui/term/paint";
+import { corpusEnvironment } from "@reverse/tui/testing/corpus";
+import { initTheme } from "../../src/ui/theme/service";
 import { createSettingsHost } from "@reverse/coding-agent/config/settings-ui";
 import { createPluginSettingsHost } from "@reverse/coding-agent/extensibility/plugins/settings-host";
 import { lookup } from "@reverse/coding-agent/config/registry";
 import { resetSettingsForTest, Settings } from "@reverse/coding-agent/config/settings";
+import { getGroupLabel, getSettingsPage } from "../../src/ui/overlays/settings/pages";
+import { SettingsWindow } from "../../src/ui/overlays/settings/settings";
 import { SETTING_TRANSLATIONS_ZH_CN } from "../../src/i18n/zh-CN/settings";
+import { sendInput } from "../ui/settings/harness";
 
 const CJK = /[\u4e00-\u9fff]/;
 
@@ -76,8 +74,8 @@ describe("settings i18n behavior", () => {
 		expect(CJK.test(minimal?.label ?? "")).toBe(true);
 		expect(CJK.test(minimal?.description ?? "")).toBe(true);
 
-		expect(getTabMetadata("appearance", "zh-CN").label).not.toBe(getTabMetadata("appearance", "en").label);
-		expect(CJK.test(getTabLead("appearance", "zh-CN"))).toBe(true);
+		expect(getSettingsPage("appearance", "zh-CN").label).not.toBe(getSettingsPage("appearance", "en").label);
+		expect(CJK.test(getSettingsPage("appearance", "zh-CN").lead)).toBe(true);
 	});
 
 	it("localizes release-train settings without replacing their English metadata", async () => {
@@ -148,25 +146,29 @@ describe("settings i18n behavior", () => {
 		}
 	});
 
-	it("finds a setting by its canonical English text through the real selector under zh-CN", async () => {
+	it("finds a setting by its canonical English text through the real SettingsWindow under zh-CN", async () => {
 		await initSettings({ language: "zh-CN" });
 		const host = createSettingsHost();
 		const def = settingDef(host, "appearance", "theme.dark");
-		const selector = new SettingsSelectorComponent(
-			{
-				availableThinkingLevels: [],
-				thinkingLevel: undefined,
-				availableThemes: ["dark", "light"],
-				providers: [],
-				settings: host,
-				plugins: createPluginSettingsHost(process.cwd()),
-			},
-			{ onChange: () => {}, onCancel: () => {} },
+		const env = corpusEnvironment("dark");
+		const root = createRoot(
+			() =>
+				SettingsWindow({
+					context: {
+						availableThinkingLevels: [],
+						availableThemes: ["dark", "light"],
+						providers: [],
+						settings: host,
+						plugins: createPluginSettingsHost(process.cwd()),
+					},
+					callbacks: { onChange: () => {}, onCancel: () => {} },
+				}) as UiNode,
 		);
+		const driven = { root, height: 40 };
 
-		for (const ch of "terminal background") selector.handleInput(ch);
-		const rendered = selector.render(120).join("\n");
-		expect(rendered).not.toContain("未找到匹配的设置");
+		for (const ch of "terminal background") sendInput(env, driven, ch, 120);
+		const rendered = paintNode(env, root, 120, 40).rows.join("\n");
+		expect(rendered).not.toContain("No matching settings");
 		expect(rendered).toContain(def.label);
 	});
 
@@ -177,45 +179,47 @@ describe("settings i18n behavior", () => {
 	it("re-renders live on language switch en -> zh-CN -> en and updates frame chrome", async () => {
 		await initSettings();
 		const host = createSettingsHost();
-		const selector = new SettingsSelectorComponent(
-			{
-				availableThinkingLevels: [],
-				thinkingLevel: undefined,
-				availableThemes: ["dark", "light"],
-				providers: [],
-				settings: host,
-				plugins: createPluginSettingsHost(process.cwd()),
-				requestRender: () => {},
-			},
-			{ onChange: () => {}, onCancel: () => {} },
+		const env = corpusEnvironment("dark");
+		const root = createRoot(
+			() =>
+				SettingsWindow({
+					context: {
+						availableThinkingLevels: [],
+						availableThemes: ["dark", "light"],
+						providers: [],
+						settings: host,
+						plugins: createPluginSettingsHost(process.cwd()),
+					},
+					callbacks: { onChange: () => {}, onCancel: () => {} },
+				}) as UiNode,
 		);
+		const driven = { root, height: 40 };
 
 		// 1. Initial state: English chrome
-		const initialFrame = selector.render(120);
+		const initialFrame = paintNode(env, root, 120, 40).rows;
 		expect(initialFrame[0]).toContain("Settings");
 		expect(initialFrame[1]).toContain("Appearance");
 
-		// 2. Search "Language", navigate to row, and toggle to zh-CN via handleInput
-		for (const ch of "Language") selector.handleInput(ch);
-		selector.handleInput("\x1b[A");
-		selector.handleInput("\x1b[A");
-		selector.handleInput("\n"); // open submenu
-		selector.handleInput("\x1b[B"); // move down to 简体中文
-		selector.handleInput("\n"); // submit selection
+		// 2. Search "language", open submenu, and toggle to zh-CN via input
+		for (const ch of "language") sendInput(env, driven, ch, 120);
+		sendInput(env, driven, "\x1b[B", 120); // wrap to Language row at top of search results
+		sendInput(env, driven, "\r", 120); // open submenu
+		sendInput(env, driven, "\x1b[B", 120); // move down to 简体中文
+		sendInput(env, driven, "\r", 120); // submit selection
 
-		// Assert SAME selector instance rendered in Chinese and persisted in host
-		const zhFrame = selector.render(120);
+		// Assert SAME SettingsWindow instance rendered in Chinese and persisted in host
+		const zhFrame = paintNode(env, root, 120, 40).rows;
 		expect(zhFrame[0]).toContain("设置");
 		expect(zhFrame[1]).toContain("外观");
 		expect(host.get("language")).toBe("zh-CN");
 
-		// 3. Toggle back to English via handleInput on the SAME selector instance
-		selector.handleInput("\n"); // open submenu again
-		selector.handleInput("\x1b[A"); // move up to English
-		selector.handleInput("\n"); // submit selection
+		// 3. Toggle back to English on the SAME SettingsWindow instance
+		sendInput(env, driven, "\r", 120); // open submenu again
+		sendInput(env, driven, "\x1b[A", 120); // move up to English
+		sendInput(env, driven, "\r", 120); // submit selection
 
-		// Assert SAME selector instance rendered in English and persisted in host
-		const enFrame = selector.render(120);
+		// Assert SAME SettingsWindow instance rendered in English and persisted in host
+		const enFrame = paintNode(env, root, 120, 40).rows;
 		expect(enFrame[0]).toContain("Settings");
 		expect(enFrame[1]).toContain("Appearance");
 		expect(host.get("language")).toBe("en");

@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { formatBytes } from "@reverse/utils";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -505,7 +505,7 @@ export class EvmInspectTool implements AgentTool<typeof evmInspectSchema, EvmIns
 			buffer = Buffer.from(cleanHex, "hex");
 		} else if (params.path !== undefined && params.path.trim().length > 0) {
 			source = "file";
-			sourcePath = resolveReadPath(params.path, this.session.cwd);
+			sourcePath = await resolveReadPath(params.path, this.session.cwd);
 			let fileData: Buffer;
 			try {
 				fileData = await fs.readFile(sourcePath);

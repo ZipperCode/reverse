@@ -25,9 +25,15 @@ import type {
 	BeforeToolCallResult,
 } from "@reverse/agent";
 import { undeliveredJobs } from "../async/job-control";
-import type { AsyncJobManager } from "../async/job-manager";
+import type { AsyncJobManagerApi } from "../async/job-manager";
 import { hasLiveOwnedService } from "../launch/services";
-import { type AgentRef, AgentRegistry, type AgentStatus, MAIN_AGENT_ID } from "../registry/agent-registry";
+import {
+	type AgentRef,
+	AgentRegistry,
+	type AgentRegistryApi,
+	type AgentStatus,
+	MAIN_AGENT_ID,
+} from "../registry/agent-registry";
 import type { ToolSession } from "../tools";
 import { lexShellCommand } from "../tools/shell-tokenize";
 import { hasWaitTool } from "../tools/wait";
@@ -102,9 +108,9 @@ export interface WaitPollGuardHost {
 	/** 关联的 `ToolSession`（工具侧及 `sessionResolveContext` 默认携带）。 */
 	session?: ToolSession;
 	/** 获取当前会话的 `AsyncJobManager`。 */
-	asyncJobManager?: () => AsyncJobManager | undefined;
+	asyncJobManager?: () => AsyncJobManagerApi | undefined;
 	/** 获取当前会话关联的 `AgentRegistry`。 */
-	agentRegistry?: () => AgentRegistry | undefined;
+	agentRegistry?: () => AgentRegistryApi | undefined;
 	/** 获取当前代理在注册表中的 ID（如 `"Main"`、`"Worker"`）。 */
 	agentId?: () => string | null | undefined;
 	/** 会话分支管理器，用于低开销检测用户新提问边界。 */
@@ -468,10 +474,9 @@ export class WaitPollGuard {
 	 * 检查当前调用方是否拥有正在运行或待投递的异步工作（后台任务、后台服务、或自身派生的运行中子代理）。
 	 * 严禁将其他代理拥有的任务算作当前调用方的等待态。
 	 */
-	hasOwnedPendingAsyncWork(options?: { registry?: AgentRegistry; targetAgentId?: string }): boolean {
+	hasOwnedPendingAsyncWork(options?: { registry?: AgentRegistryApi; targetAgentId?: string }): boolean {
 		const session = this.#host.session;
 		// Seance 历史只读回溯会话不处于实时等待态
-		if (session?.seanceSourceArtifactsDir) return false;
 		if (this.#host.hasRunningAsyncWork?.() === true) return true;
 
 		const ownerId = this.#resolveOwnerId();
@@ -523,9 +528,8 @@ export class WaitPollGuard {
 	/**
 	 * 严格按注册表 `parentId` 祖先链检查目标 `AgentRef` 是否隶属于当前调用方（同一根会话），绝不拦截其他代理的子任务。
 	 */
-	#canGuardAgentRef(ref: AgentRef, registry: AgentRegistry): boolean {
+	#canGuardAgentRef(ref: AgentRef, registry: AgentRegistryApi): boolean {
 		const session = this.#host.session;
-		if (session?.seanceSourceArtifactsDir) return false;
 		if (ref.kind === "advisor" || ref.status !== "running") return false;
 		const ownerId = this.#resolveOwnerId();
 		const targetOwner = ownerId ?? ((session?.taskDepth ?? 0) === 0 ? MAIN_AGENT_ID : undefined);
@@ -615,7 +619,7 @@ export class WaitPollGuard {
 	observeAgentProgress(
 		ref: AgentRef,
 		fingerprint: AgentProgressFingerprint,
-		options?: { registry?: AgentRegistry; toolCallId?: string },
+		options?: { registry?: AgentRegistryApi; toolCallId?: string },
 	):
 		| { allowed: true; fingerprint: AgentProgressFingerprint }
 		| { allowed: false; fingerprint: AgentProgressFingerprint; meta: WaitPollGuardInterceptMeta } {

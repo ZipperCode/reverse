@@ -1,146 +1,44 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "bun:test";
-import { Agent } from "@reverse/agent";
-import { ModelRegistry } from "@reverse/coding-agent/config/model-registry";
-import { resetSettingsForTest, Settings } from "@reverse/coding-agent/config/settings";
-import { InteractiveMode } from "@reverse/coding-agent/modes/interactive-mode";
-import { initTheme } from "@reverse/tui/theme";
-import { AgentSession } from "@reverse/coding-agent/session/agent-session";
-import type { AuthStorage } from "@reverse/coding-agent/session/auth-storage";
-import { SessionManager } from "@reverse/coding-agent/session/session-manager";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import { tinyTitleClient } from "@reverse/coding-agent/tiny/title-client";
-import { TempDir } from "@reverse/utils";
-import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
+import { useModeHarness } from "./helpers/tcodingagen19";
 
-// Issue #6462: the first submit used to spawn the local tiny-title worker
-// synchronously ahead of the first frame, and title generation started before
-// the optimistic user row painted. Startup now prewarms an idle worker, and the
-// submit handler paints the pending row before kicking off titling.
+// Issue #6462: the first submit used to spawn the local tiny-title worker synchronously ahead of
+// the first frame. Startup now prewarms an idle worker for a local tiny role.
 describe("InteractiveMode tiny-title prewarm", () => {
-	let authStorage: AuthStorage;
-	let modelRegistry: ModelRegistry;
-	let mode: InteractiveMode;
-	let session: AgentSession;
-	let tempDir: TempDir;
-	// Titling (and thus the prewarm gate) is disabled when PI_NO_TITLE is set,
-	// which the test env exports globally. Clear it per-test and restore after.
-	let previousNoTitle: string | undefined;
-
-	beforeAll(() => {
-		initTheme();
-		tempDir = TempDir.createSync("@pi-interactive-mode-title-prewarm-");
-		authStorage = createInMemoryAuthStorage();
-		modelRegistry = new ModelRegistry(authStorage);
-	});
-
-	beforeEach(async () => {
-		// Keep ProcessTerminal.start() from writing escape queries to the real
-		// terminal; the test only drives the mode API, not real terminal I/O.
-		vi.spyOn(process.stdout, "write").mockReturnValue(true);
-		vi.spyOn(process.stdin, "resume").mockReturnValue(process.stdin);
-		vi.spyOn(process.stdin, "pause").mockReturnValue(process.stdin);
-		vi.spyOn(process.stdin, "setEncoding").mockReturnValue(process.stdin);
-		if (typeof process.stdin.setRawMode === "function") {
-			vi.spyOn(process.stdin, "setRawMode").mockReturnValue(process.stdin);
-		}
-
-		previousNoTitle = Bun.env.PI_NO_TITLE;
+	const h = useModeHarness({ setToolUIContext: () => {} });
+	// The test env exports PI_NO_TITLE, which disables titling and thus the prewarm gate.
+	let previousReverseNoTitle: string | undefined;
+	let previousPiNoTitle: string | undefined;
+	beforeEach(() => {
+		previousReverseNoTitle = Bun.env.REVERSE_NO_TITLE;
+		previousPiNoTitle = Bun.env.PI_NO_TITLE;
+		delete Bun.env.REVERSE_NO_TITLE;
 		delete Bun.env.PI_NO_TITLE;
-
-		resetSettingsForTest();
-		await Settings.init({ inMemory: true, cwd: tempDir.path() });
-		const model = modelRegistry.find("anthropic", "claude-sonnet-4-5");
-		if (!model) {
-			throw new Error("Expected claude-sonnet-4-5 to exist in registry");
-		}
-
-		session = new AgentSession({
-			agent: new Agent({
-				initialState: {
-					model,
-					systemPrompt: ["Test"],
-					tools: [],
-					messages: [],
-				},
-			}),
-			sessionManager: SessionManager.create(tempDir.path(), tempDir.path()),
-			settings: Settings.isolated(),
-			modelRegistry,
-		});
-		mode = new InteractiveMode(session, "test", undefined, () => {}, [], undefined, undefined);
-		// A real fs.watch on repo HEAD in a parallel Bun worker can trip a Bun
-		// SIGTRAP in the suite; this contract does not need branch watching.
-		vi.spyOn(mode.statusLine, "watchBranch").mockImplementation(() => {});
+	});
+	afterEach(() => {
+		if (previousReverseNoTitle === undefined) delete Bun.env.REVERSE_NO_TITLE;
+		else Bun.env.REVERSE_NO_TITLE = previousReverseNoTitle;
+		if (previousPiNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
+		else Bun.env.PI_NO_TITLE = previousPiNoTitle;
 	});
 
-	afterEach(async () => {
-		// init() defers the prewarm probe behind a setImmediate. Flush one
-		// immediate tick while this case's spies are still installed: an
-		// unflushed callback otherwise fires during a later case, with
-		// `getSessionName` already restored and this mode's tiny role still
-		// configured, and lands in that case's `prewarm` spy (flaky in CI).
-		const pendingImmediates = Promise.withResolvers<void>();
-		setImmediate(pendingImmediates.resolve);
-		await pendingImmediates.promise;
-		mode?.stop();
-		vi.restoreAllMocks();
-		await session?.dispose();
-		resetSettingsForTest();
-		if (previousNoTitle === undefined) delete Bun.env.PI_NO_TITLE;
-		else Bun.env.PI_NO_TITLE = previousNoTitle;
-	});
-
-	afterAll(() => {
-		authStorage.close();
-		tempDir.removeSync();
-	});
-
-	it("prewarms the configured local tiny role on startup for an unnamed session", async () => {
-		session.settings.setModelRole("tiny", "local/lfm2.5-230m");
+	it.each([
+		["prewarms the configured local tiny role for an unnamed session", "local/lfm2.5-230m", false, true],
+		["does not prewarm when the session is already named", "local/lfm2.5-230m", true, false],
+		["does not prewarm an unconfigured default row", undefined, false, false],
+		["does not prewarm a paid tiny role", "anthropic/claude-haiku-4-5", false, false],
+	] as const)("%s", async (_label, role, named, prewarms) => {
+		if (role) h.session.settings.setModelRole("tiny", role);
+		if (named) vi.spyOn(h.mode.sessionManager, "getSessionName").mockReturnValue("resumed-session");
 		const prewarm = vi.spyOn(tinyTitleClient, "prewarm").mockImplementation(() => {});
+		// The tiny-title prewarm runs in init()'s deferred startup pass, right after the model-connection prewarm.
+		const ran = Promise.withResolvers<void>();
+		vi.spyOn(h.session, "prewarmModelConnection").mockImplementation(() => ran.resolve());
 
-		await mode.init();
-		// The prewarm call is deferred behind a setImmediate queued during
-		// init() (see interactive-mode.ts); init()'s own awaits are promise
-		// microtasks that can resolve without yielding to the immediate
-		// queue, so the prewarm may not have fired yet when init() settles.
-		// Flush one immediate tick before asserting.
-		const immediateFlushed = Promise.withResolvers<void>();
-		setImmediate(immediateFlushed.resolve);
-		await immediateFlushed.promise;
+		await h.mode.init();
+		await ran.promise;
 
-		expect(prewarm).toHaveBeenCalledWith("lfm2.5-230m");
-	});
-
-	it("does not prewarm when the session is already named", async () => {
-		session.settings.setModelRole("tiny", "local/lfm2.5-230m");
-		vi.spyOn(mode.sessionManager, "getSessionName").mockReturnValue("resumed-session");
-		const prewarm = vi.spyOn(tinyTitleClient, "prewarm").mockImplementation(() => {});
-
-		await mode.init();
-
-		expect(prewarm).not.toHaveBeenCalled();
-	});
-
-	it("does not prewarm an unconfigured default row", async () => {
-		const prewarm = vi.spyOn(tinyTitleClient, "prewarm").mockImplementation(() => {});
-
-		await mode.init();
-		const immediateFlushed = Promise.withResolvers<void>();
-		setImmediate(immediateFlushed.resolve);
-		await immediateFlushed.promise;
-
-		expect(prewarm).not.toHaveBeenCalled();
-	});
-
-	it("does not prewarm a paid tiny role", async () => {
-		const prewarm = vi.spyOn(tinyTitleClient, "prewarm").mockImplementation(() => {});
-		session.settings.setModelRole("tiny", "anthropic/claude-haiku-4-5");
-
-		await mode.init();
-		const immediateFlushed = Promise.withResolvers<void>();
-		setImmediate(immediateFlushed.resolve);
-		await immediateFlushed.promise;
-
-		expect(prewarm).not.toHaveBeenCalled();
+		if (prewarms) expect(prewarm).toHaveBeenCalledWith("lfm2.5-230m");
+		else expect(prewarm).not.toHaveBeenCalled();
 	});
 });

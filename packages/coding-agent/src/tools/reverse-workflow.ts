@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { prompt, getProjectDir } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import { resolveReadPath } from "./path-utils";
 import type { ToolSession } from "./index";
@@ -61,7 +61,7 @@ import {
 } from "../reverse-workflow";
 import { evaluateEvidenceSupport } from "../evidence/validity";
 import type { EvidenceRecord } from "../evidence/contracts";
-import type { OutputMeta } from "@reverse/tui/tools/output-meta";
+import type { OutputMeta } from "./output-meta";
 const reverseWorkflowSchema = type({
 	action: type
 		.enumerated(
@@ -329,7 +329,7 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 					throw new ToolError("Target file path ('target' or 'path') is required for 'create' action.");
 				}
 
-				const targetPath = resolveReadPath(rawTarget, this.session.cwd);
+				const targetPath = await resolveReadPath(rawTarget, this.session.cwd);
 				let stat;
 				try {
 					stat = await fs.stat(targetPath);
@@ -511,7 +511,7 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 				let targetPath = rawTarget ?? "";
 
 				if (rawTarget) {
-					targetPath = resolveReadPath(rawTarget, this.session.cwd);
+					targetPath = await resolveReadPath(rawTarget, this.session.cwd);
 					try {
 						const stat = await fs.stat(targetPath);
 						if (!stat.isDirectory()) {

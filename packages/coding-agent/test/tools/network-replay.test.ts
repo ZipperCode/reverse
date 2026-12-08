@@ -27,7 +27,7 @@ function createTestSession(cwd: string, options?: { planMode?: boolean }): Dispo
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		registerDisposeCallback: (cb: () => void) => {
 			disposeHooks.add(cb);
 			return () => disposeHooks.delete(cb);

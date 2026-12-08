@@ -14,7 +14,7 @@
  */
 
 import { logger } from "@reverse/utils";
-import type { ComposerHintId } from "@reverse/tui/prompt/composer-hints";
+import type { ComposerHintId } from "../modes/view-model/prompt/composer-hints";
 import { AgentStorage, type UsageKind } from "../session/agent-storage";
 
 /** Process-wide use counts for one {@link UsageKind}, keyed by `Name`. */

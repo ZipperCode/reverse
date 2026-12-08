@@ -13,7 +13,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $which, WhichCachePolicy } from "@reverse/utils";
-import { extractArchive } from "@reverse/utils/ar";
+import type * as Archive from "@reverse/utils/ar";
 import { runSubprocess } from "./triton-source-install";
 import type { SkillRequirementWhich } from "./skill-requirements";
 import type { SkillToolPlatform } from "./skill-tool-catalog";
@@ -447,6 +447,7 @@ export async function buildAndInstallGhidraFindCrypt(
 		const tempExtractDir = path.join(stageDir, "extracted");
 		fs.mkdirSync(tempExtractDir, { recursive: true });
 		options.onLog?.(`[findcrypt] Extracting extension zip...\n`);
+		const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 		await extractArchive(outputZip, tempExtractDir);
 
 		// If zip created a nested FindCrypt directory, flatten it into targetExtDir

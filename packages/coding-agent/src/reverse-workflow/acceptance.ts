@@ -1,4 +1,4 @@
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import type { EvidenceRecord } from "../evidence/contracts";
 import { EVIDENCE_ASSURANCE_LEVELS, type EvidenceAssuranceLevel } from "../evidence/contracts";
 import type { EvidenceStore } from "../evidence/store";

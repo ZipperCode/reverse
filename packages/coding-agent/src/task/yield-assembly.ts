@@ -1,6 +1,6 @@
 /** Derives per-label output-schema section shapes for incremental yield assembly. */
 import { dereferenceJsonSchema } from "@reverse/ai/utils/schema";
-import type { YieldSectionShapes } from "@reverse/tui/tools/task-yield-assembly";
+import type { YieldSectionShapes } from "./yield-sections";
 import { isRecord } from "@reverse/utils";
 import { buildOutputValidator } from "../tools/output-schema-validator";
 

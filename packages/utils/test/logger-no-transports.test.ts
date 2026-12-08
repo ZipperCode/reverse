@@ -1,18 +1,12 @@
-import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
+import { afterAll, beforeAll, expect, it, spyOn } from "bun:test";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { logger } from "@reverse/utils";
 
-/**
- * Regression: `setTransports({ file: false, console: false })` left the shared
- * winston singleton with zero transports but not marked `silent`, so the next
- * emit hit winston's internal guard and `console.error`'d
- * "[winston] Attempt to write logs with no transports, which can increase
- * memory usage: …". Because the logger is a process-wide singleton, a single
- * test file that disabled transports poisoned every later file's log emits with
- * that warning. Disabling all transports must instead be a clean no-op.
- */
+// Regression: `setTransports({ file: false, console: false })` left the shared singleton with zero transports but not
+// silent, so every later emit — in any later test file of the process — `console.error`'d "[winston] Attempt to write
+// logs with no transports…". Disabling all transports must be a clean no-op.
 
 let tempDir: string;
 let prevAgentDir: string | undefined;
@@ -35,28 +29,19 @@ afterAll(() => {
 	fs.rmSync(tempDir, { force: true, recursive: true });
 });
 
-describe("logger with no transports", () => {
-	it("does not warn on emit when every transport is disabled", () => {
-		// Ensure the singleton exists, then drop all transports at runtime.
-		logger.setTransports({ file: tempDir, console: false });
-		logger.info("no-transports-warmup");
-		logger.setTransports({ file: false, console: false });
-
-		const errorSpy = spyOn(console, "error");
-		try {
-			logger.warn("OAuth token refresh failed", {
-				provider: "unit-oauth-select",
-				index: 1,
-				error: "Error: invalid_grant",
-				isDefinitiveFailure: true,
-			});
-		} finally {
-			errorSpy.mockRestore();
-		}
-
-		const noTransportWarnings = errorSpy.mock.calls.filter(args =>
-			args.some(a => typeof a === "string" && a.includes("Attempt to write logs with no transports")),
-		);
-		expect(noTransportWarnings).toEqual([]);
-	});
+it("logger does not warn on emit when every transport is disabled", () => {
+	// Ensure the singleton exists, then drop all transports at runtime.
+	logger.setTransports({ file: tempDir, console: false });
+	logger.info("no-transports-warmup");
+	logger.setTransports({ file: false, console: false });
+	const errorSpy = spyOn(console, "error");
+	try {
+		logger.warn("OAuth token refresh failed", { provider: "unit-oauth-select", error: "Error: invalid_grant" });
+	} finally {
+		errorSpy.mockRestore();
+	}
+	const warnings = errorSpy.mock.calls
+		.flat()
+		.filter(arg => String(arg).includes("Attempt to write logs with no transports"));
+	expect(warnings).toEqual([]);
 });

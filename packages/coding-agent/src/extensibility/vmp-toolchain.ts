@@ -25,6 +25,7 @@ import { $which, getAgentDir, WhichCachePolicy, type WhichOptions, withFileLock 
 import {
 	TRITON_VERSION,
 	TRITON_PYPI_PACKAGE,
+	TRITON_PINNED_Z3_SOLVER,
 	TRITON_SOURCE_COMMIT,
 	TRITON_SOURCE_URL,
 	TRITON_SOURCE_SHA256,
@@ -551,7 +552,16 @@ export async function installTritonVenv(options: TritonInstallOptions = {}): Pro
 				if (buildMode === "wheel") {
 					options.onChunk?.(`[triton] Installing pinned wheel ${TRITON_PYPI_PACKAGE}...\n`);
 					const pipRes = await runSubprocess(
-						[venvPython, "-m", "pip", "install", "--no-input", TRITON_PYPI_PACKAGE],
+						[
+							venvPython,
+							"-m",
+							"pip",
+							"install",
+							"--no-input",
+							TRITON_PYPI_PACKAGE,
+							TRITON_PINNED_Z3_SOLVER,
+							"llvmlite",
+						],
 						{
 							signal: options.signal,
 							onChunk: options.onChunk,

@@ -11,7 +11,7 @@ import { $which, getAgentDir, getMCPConfigPath } from "@reverse/utils";
 import { callTool, connectToServer, disconnectServer, listTools } from "../mcp/client";
 import { addMCPServer, readMCPConfigFile } from "../mcp/config-writer";
 import type { MCPServerConfig, MCPServerConnection, MCPStdioServerConfig } from "../mcp/types";
-import { resolveStdioSpawnCommand } from "../mcp/transports/stdio";
+import { resolveStdioSpawnCommand } from "../mcp/host/stdio-upstream";
 
 /** Canonical MCP server key under `mcpServers`. */
 export const JSHOOK_MCP_SERVER_NAME = "jshook";
@@ -220,17 +220,20 @@ async function defaultExecCommand(
 
 	// npm 在 Windows 通常是 .cmd；复用 MCP 的安全解析，保留参数边界。
 	const cwd = options?.cwd ?? process.cwd();
-	const resolved = await resolveStdioSpawnCommand(
-		{ type: "stdio", command: cmd, args },
-		{ cwd, env: process.env, platform: process.platform },
-	);
+	const resolvedCmd = await resolveStdioSpawnCommand(cmd, args, {
+		cwd,
+		env: process.env,
+		platform: process.platform,
+	});
 	options?.signal?.throwIfAborted();
-	const child = spawn(resolved.cmd[0], resolved.cmd.slice(1), {
+	const isWinBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedCmd[0] ?? "");
+	const spawnCmd = isWinBatch && /\s/.test(resolvedCmd[0]!) ? `"${resolvedCmd[0]!}"` : resolvedCmd[0]!;
+	const child = spawn(spawnCmd, resolvedCmd.slice(1), {
 		cwd,
 		stdio: ["ignore", "pipe", "pipe"],
 		env: process.env,
-		windowsHide: resolved.windowsHide,
-		windowsVerbatimArguments: resolved.windowsVerbatimArguments,
+		windowsHide: true,
+		...(isWinBatch ? { shell: true } : {}),
 	});
 
 	const onAbort = () => {
@@ -339,26 +342,8 @@ export async function installJshookMcp(options: InstallJshookMcpOptions): Promis
 		);
 	}
 
-	const exec = options.execCommand ?? defaultExecCommand;
-
-	// 2. 运行时兼容性校验：检查 Node.js 与 npm 是否可用且满足交集版本要求
-	const nodeBin = options.nodePath ?? $which("node") ?? "node";
-	const nodeCheckRes = await exec(nodeBin, ["-v"], { signal: options.signal });
-	if (nodeCheckRes.exitCode !== 0) {
-		throw new Error(`Failed to execute Node.js via "${nodeBin}": ${nodeCheckRes.stderr || nodeCheckRes.stdout}`);
-	}
-	const nodeCheck = checkNodeCompatibility(nodeCheckRes.stdout);
-	if (!nodeCheck.compatible) {
-		throw new Error(nodeCheck.error ?? `Node.js version "${nodeCheckRes.stdout.trim()}" is not supported.`);
-	}
-
-	const npmBin = options.npmPath ?? $which("npm") ?? "npm";
-	const npmCheckRes = await exec(npmBin, ["-v"], { signal: options.signal });
-	if (npmCheckRes.exitCode !== 0) {
-		throw new Error(`npm binary was not found or failed to execute: ${npmCheckRes.stderr || npmCheckRes.stdout}`);
-	}
-
 	const installDir = options.installDir ?? getJshookInstallDir(options.agentDir);
+	const nodeBin = options.nodePath ?? $which("node") ?? "node";
 	const serverConfig = getJshookMcpServer({
 		installDir,
 		agentDir: options.agentDir,
@@ -382,6 +367,23 @@ export async function installJshookMcp(options: InstallJshookMcpOptions): Promis
 		);
 	}
 
+	const exec = options.execCommand ?? defaultExecCommand;
+
+	// 2. 运行时兼容性校验：检查 Node.js 与 npm 是否可用且满足交集版本要求
+	const nodeCheckRes = await exec(nodeBin, ["-v"], { signal: options.signal });
+	if (nodeCheckRes.exitCode !== 0) {
+		throw new Error(`Failed to execute Node.js via "${nodeBin}": ${nodeCheckRes.stderr || nodeCheckRes.stdout}`);
+	}
+	const nodeCheck = checkNodeCompatibility(nodeCheckRes.stdout);
+	if (!nodeCheck.compatible) {
+		throw new Error(nodeCheck.error ?? `Node.js version "${nodeCheckRes.stdout.trim()}" is not supported.`);
+	}
+
+	const npmBin = options.npmPath ?? $which("npm") ?? "npm";
+	const npmCheckRes = await exec(npmBin, ["-v"], { signal: options.signal });
+	if (npmCheckRes.exitCode !== 0) {
+		throw new Error(`npm binary was not found or failed to execute: ${npmCheckRes.stderr || npmCheckRes.stdout}`);
+	}
 	// 3. 幂等安装：若本地已具备完全一致的受管包和入口，跳过 npm 网络下载
 	const initialInspection = inspectJshookMcp({ installDir });
 	if (!initialInspection.installed) {

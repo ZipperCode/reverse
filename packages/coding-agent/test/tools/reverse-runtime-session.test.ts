@@ -6,7 +6,7 @@ import { Settings } from "@reverse/coding-agent/config/settings";
 import { createTools, ReverseRuntimeSessionTool, type ToolSession, BUILTIN_TOOLS } from "@reverse/coding-agent/tools";
 import { BUILTIN_TOOL_NAMES, normalizeToolName } from "@reverse/coding-agent/tools/builtin-names";
 import { removeWithRetries } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import {
 	computeSessionStaleState,
 	generateRestorePlan,
@@ -26,9 +26,9 @@ function createTestSession(cwd: string, options: { allocateArtifact?: boolean } 
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		allocateOutputArtifact: options.allocateArtifact
-			? async (toolType: string) => {
+			? async (toolType = "runtime_session") => {
 					await fs.mkdir(artifactsDir, { recursive: true });
 					const id = `art-${Date.now()}`;
 					return { id, path: path.join(artifactsDir, `${id}.${toolType}.txt`) };

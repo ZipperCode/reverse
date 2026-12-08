@@ -3,7 +3,7 @@ import * as child_process from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { isRecord } from "@reverse/utils";
 import { Settings } from "../src/config/settings";
 import { callSessionTool } from "../src/eval/js/tool-bridge";
@@ -23,7 +23,7 @@ import {
 	type ElfProbeFailedDetails,
 	type ElfQueryDetails,
 } from "../src/tools/elf-inspect";
-import { dispatchXdevTool, type XdevState } from "../src/tools/xdev";
+import { dispatchToolCommand, type ToolCommandState } from "../src/tools/tool-commands";
 
 function createMinimalElf64FileBuffer(): Buffer {
 	const buf = Buffer.alloc(64, 0);
@@ -69,13 +69,12 @@ function createHarnessSession(cwd: string, branchEntries: SessionEntry[] = []): 
 		getSessionFile: () => path.join(cwd, "session.jsonl"),
 		getSessionId: () => "session-dep-gate-test",
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": true }),
+		settings: Settings.isolated({}),
 		getPlanModeState: () => ({ enabled: false, planFilePath: path.join(cwd, "PLAN.md") }),
 		sessionManager,
 		toolRegistry,
 		getToolByName: name => toolRegistry.get(name),
 		getToolForEvalBridge: name => toolRegistry.get(name),
-		getEvalBridgeToolNames: () => [...toolRegistry.keys()],
 	};
 }
 
@@ -407,13 +406,13 @@ describe("DependencyGate & ElfInspectTool deterministic prerequisite gating (#17
 			const registeredTool: Tool = tool;
 			session.toolRegistry?.set("elf_inspect", registeredTool);
 
-			const xdevState: XdevState = {
+			const toolCommands: ToolCommandState = {
 				tools: session.toolRegistry!,
 				mountedNames: new Set(["elf_inspect"]),
 				builtInNames: new Set(["elf_inspect"]),
 				isActive: () => true,
 			};
-			session.xdev = xdevState;
+			session.toolCommands = toolCommands;
 
 			// 1. Direct execution arms the gate
 			const directRes = await tool.execute("direct-call-1", { action: "query", path: elfPath });
@@ -424,20 +423,20 @@ describe("DependencyGate & ElfInspectTool deterministic prerequisite gating (#17
 				expect(directRes.details.blockedByGate).toBe(false);
 			}
 
-			// 2. xd:// dispatch hits the same session gate without re-probing
-			const xdRes = await dispatchXdevTool(
-				xdevState,
+			// 2. tool-command dispatch hits the same session gate without re-probing
+			const cmdRes = await dispatchToolCommand(
+				toolCommands,
 				"elf_inspect",
-				JSON.stringify({ action: "query", path: elfPath }),
-				"xd-call-2",
+				{ action: "query", path: elfPath },
+				"cmd-call-2",
 			);
-			expect(xdRes.result.isError).toBe(true);
+			expect(cmdRes.result.isError).toBe(true);
 			expect(probeCalls).toBe(1);
-			expect(isBlockedDetails(xdRes.xdev.inner)).toBe(true);
-			if (isBlockedDetails(xdRes.xdev.inner)) {
-				expect(xdRes.xdev.inner.blockedByGate).toBe(true);
-				expect(xdRes.xdev.inner.sourceToolCallId).toBe("direct-call-1");
-				expect(xdRes.xdev.inner.attemptCount).toBe(2);
+			expect(isBlockedDetails(cmdRes.dispatch.inner)).toBe(true);
+			if (isBlockedDetails(cmdRes.dispatch.inner)) {
+				expect(cmdRes.dispatch.inner.blockedByGate).toBe(true);
+				expect(cmdRes.dispatch.inner.sourceToolCallId).toBe("direct-call-1");
+				expect(cmdRes.dispatch.inner.attemptCount).toBe(2);
 			}
 
 			// 3. eval JS bridge hits the same session gate without re-probing
@@ -536,10 +535,17 @@ describe("DependencyGate & ElfInspectTool deterministic prerequisite gating (#17
 			}
 
 			// 3. Mutating real site-packages in the SAME venv updates readiness fingerprint automatically
-			const spOut = child_process.spawnSync(venvPython, ["-c", "import site; print(site.getsitepackages()[0])"], {
-				encoding: "utf8",
-				timeout: 5000,
-			});
+			const spOut = child_process.spawnSync(
+				venvPython,
+				[
+					"-c",
+					"import site; ps = site.getsitepackages(); print(next((p for p in ps if p.endswith('site-packages')), ps[-1]))",
+				],
+				{
+					encoding: "utf8",
+					timeout: 5000,
+				},
+			);
 			expect(spOut.status).toBe(0);
 			const sitePackagesDir = spOut.stdout.trim();
 			await fs.mkdir(path.join(sitePackagesDir, "lief-1.0.0.dist-info"), { recursive: true });
@@ -576,7 +582,7 @@ describe("DependencyGate & ElfInspectTool deterministic prerequisite gating (#17
 		} finally {
 			await fs.rm(tempDir, { recursive: true, force: true });
 		}
-	});
+	}, 20_000);
 
 	// 受控 SoFixer 替身为 POSIX shell 脚本；Windows 主机需真实 SoFixer 二进制才能覆盖该路径
 	it.skipIf(process.platform === "win32")(

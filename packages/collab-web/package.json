@@ -29,7 +29,7 @@
     "gen:export-viewer": "bun scripts/build-export-viewer.ts",
     "test": "bun test test/tool-view.test.tsx",
     "check": "oxlint . && oxfmt --check --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts' && bun run check:types",
-    "check:types": "tsgo -p tsconfig.json --noEmit",
+    "check:types": "bun check --no-script -p tsconfig.json",
     "lint": "oxlint .",
     "fix": "oxlint --fix --fix-suggestions . && bun run fmt",
     "fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts'"
@@ -37,6 +37,8 @@
   "dependencies": {
     "@reverse/stats": "catalog:",
     "@reverse/utils": "catalog:",
+    "lucide-react": "catalog:",
+    "katex": "catalog:",
     "@reverse/wire": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:"

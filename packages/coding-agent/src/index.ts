@@ -1,19 +1,30 @@
-import { HookEditorComponent, HookInputComponent, HookSelectorComponent } from "./modes/components";
-
 // Core session management
 
 export * as zod from "@reverse/reversetype/zod";
 export { z } from "@reverse/reversetype/zod";
-// Re-export TUI components for custom tool rendering
-export { Container, Markdown, Spacer, Text } from "@reverse/tui";
 // Logging
 export { getAgentDir, logger, VERSION } from "@reverse/utils";
-export * from "@reverse/tui/app-keybindings";
+export {
+	type AppKeybinding,
+	getDefaultPasteImageKeys,
+	KEYBINDINGS,
+	type Keybinding,
+} from "./config/keybindings/app-keybindings";
+export {
+	type KeybindingsConfig,
+	type KeybindingsCreateOptions,
+	migrateKeybindingsConfigFile,
+} from "./config/keybindings/config-file";
+export { canonicalKeyId, type KeyId } from "./config/keybindings/key-id";
+export * from "./config/keybindings/keybindings";
+export { keyHintPlatform, setKeyHintPlatform } from "@reverse/tui/theme/keys";
+export { formatDoubleTap, formatKeyHint, formatKeyHints, formatTooltipKey } from "./ui/keys/hints";
+export type { ResolvedRoleModel } from "./modes/view-model/overlays/model-picker";
+export type { ContextUsage } from "./modes/view-model/status-line/types";
 export * from "./config/model-registry";
 // Prompt templates
 export type * from "./config/prompt-templates";
 export * from "./config/prompt-templates";
-export type { SkillsSettings } from "./extensibility/settings";
 export type { RetrySettings } from "./session/settings";
 export { Settings, settings } from "./config/settings";
 // Custom commands
@@ -33,9 +44,8 @@ export type * from "./lsp";
 export * from "./main";
 // Run modes for programmatic SDK usage
 export * from "./modes";
-export * from "./modes/components";
-// Theme utilities for custom tools
-export * from "@reverse/tui/theme";
+// Theme utilities for extensions (renderers receive the theme itself)
+export * from "./ui/theme/service";
 // SDK for programmatic usage
 export * from "./sdk";
 export * from "./session/agent-session";
@@ -70,14 +80,12 @@ export type {
 	AgentProgress,
 	SingleResult,
 	TaskToolDetails,
-} from "@reverse/tui/tools/task";
+} from "./task/task-details";
 // Tools (detail types and utilities)
 export * from "./tools";
+export * from "./tools/hashline-header-path";
 export * from "./evidence";
 export * from "./utils/github";
-// UI components for extensions
-export {
-	HookEditorComponent as ExtensionEditorComponent,
-	HookInputComponent as ExtensionInputComponent,
-	HookSelectorComponent as ExtensionSelectorComponent,
-};
+// Helpers and setting handles for extensions, so they need not import internal paths
+export { ansiSpans } from "./ui/transcript/messages/spans";
+export { cfgExtensionTranscriptPresenters, type SkillsSettings } from "./extensibility/settings";

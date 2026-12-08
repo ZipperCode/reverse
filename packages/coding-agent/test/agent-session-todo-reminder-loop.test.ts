@@ -542,28 +542,46 @@ describe("AgentSession todo reminder self-continuation suppression", () => {
 		expect(details.workflows?.[0]?.criteriaUnbound).toBe(true);
 	});
 
-	it("extracts workflow ID from xd:// wrapped tool execution details", async () => {
+	it("extracts workflow ID from toolCommands and legacy xd:// wrapped tool execution details", async () => {
 		session.setTodoPhases([]);
 		const workflowStore = ReverseWorkflowStore.forSession(tempDir.path());
-		const wf = await workflowStore.create({
+		const wfCmd = await workflowStore.create({
+			id: "wf_cmd_inner",
+			target: "target.bin",
+		});
+		const wfLegacy = await workflowStore.create({
 			id: "wf_xd_inner",
 			target: "target.bin",
 		});
 
+		emitToolResult("bash", {
+			toolCommands: [
+				{
+					tool: "reverse_workflow",
+					mode: "execute",
+					exitCode: 0,
+					inner: {
+						action: "status",
+						workflow: { id: wfCmd.id },
+					},
+				},
+			],
+		});
 		emitToolResult("write", {
 			xdev: {
 				tool: "reverse_workflow",
 				inner: {
 					action: "status",
-					workflow: { id: wf.id },
+					workflow: { id: wfLegacy.id },
 				},
 			},
 		});
-		emitTextOnlyStop("Finished write to xd://.");
+		emitTextOnlyStop("Finished tool command and legacy xd:// calls.");
 		await session.waitForIdle();
 
 		const receipt = deliveryReceiptEntry();
 		expect(receipt).toBeDefined();
+		expect(receipt?.content).toContain("wf_cmd_inner");
 		expect(receipt?.content).toContain("wf_xd_inner");
 	});
 
@@ -595,5 +613,28 @@ describe("AgentSession todo reminder self-continuation suppression", () => {
 
 		const receipt = deliveryReceiptEntry();
 		expect(receipt).toBeUndefined();
+	});
+
+	it("stays silent when the goal is budget-limited", async () => {
+		session.setGoalModeState({
+			enabled: true,
+			mode: "active",
+			goal: {
+				id: "goal-1",
+				objective: "explore the UI",
+				status: "budget-limited",
+				tokenBudget: 100_000,
+				tokensUsed: 156_977,
+				timeUsedSeconds: 98,
+				createdAt: Date.now(),
+				updatedAt: Date.now(),
+			},
+		});
+		const continueSpy = vi.spyOn(session.agent, "continue").mockResolvedValue();
+		emitTextOnlyStop();
+		await session.waitForIdle();
+		expect(reminderAttempts).toEqual([]);
+		expect(todoReminderTranscriptEntry()).toBeUndefined();
+		expect(continueSpy).not.toHaveBeenCalled();
 	});
 });

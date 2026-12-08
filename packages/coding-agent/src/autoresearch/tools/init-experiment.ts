@@ -1,5 +1,4 @@
-import { HARNESS_FILENAME, DEFAULT_HARNESS_COMMAND, type InitExperimentDetails } from "@reverse/tui/tools/autoresearch";
-import { initExperimentToolRenderer } from "@reverse/tui/tools/autoresearch";
+import { HARNESS_FILENAME, DEFAULT_HARNESS_COMMAND, type InitExperimentDetails } from "../tool-details";
 import * as path from "node:path";
 import { type } from "@reverse/reversetype";
 import * as vcs from "@reverse/natives/vcs";
@@ -32,7 +31,6 @@ export function createInitExperimentTool(
 	options: AutoresearchToolFactoryOptions,
 ): ToolDefinition<typeof initExperimentSchema, InitExperimentDetails> {
 	return {
-		...initExperimentToolRenderer,
 		name: "init_experiment",
 		label: "Init Experiment",
 		description:

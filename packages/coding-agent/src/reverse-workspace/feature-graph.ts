@@ -104,7 +104,14 @@ interface SourceFileEntry {
 	readText: () => Promise<string>;
 }
 
-const JS_EXTENSIONS: Record<string, true> = { ".js": true, ".mjs": true, ".cjs": true, ".ts": true, ".tsx": true, ".jsx": true };
+const JS_EXTENSIONS: Record<string, true> = {
+	".js": true,
+	".mjs": true,
+	".cjs": true,
+	".ts": true,
+	".tsx": true,
+	".jsx": true,
+};
 const ANDROID_SOURCE_EXTENSIONS: Record<string, true> = { ".java": true, ".kt": true, ".smali": true };
 const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
 const DEFAULT_MAX_FILES = 300;
@@ -216,7 +223,10 @@ async function collectSourceFiles(
 
 	if (stat.isFile()) {
 		const ext = path.extname(targetPath).toLowerCase();
-		if (Object.hasOwn(extensions, ext) || (opts.alsoKeepNames && Object.hasOwn(opts.alsoKeepNames, path.basename(targetPath)))) {
+		if (
+			Object.hasOwn(extensions, ext) ||
+			(opts.alsoKeepNames && Object.hasOwn(opts.alsoKeepNames, path.basename(targetPath)))
+		) {
 			return [
 				{
 					path: path.basename(targetPath),
@@ -243,9 +253,13 @@ async function collectSourceFiles(
 				if (entries.length >= maxFiles) break;
 				if (item.isDirectory || item.size > MAX_SCAN_FILE_BYTES) continue;
 				const norm = normalizeSlashPath(item.path);
-				if (!opts.includeNodeModules && (norm.includes("node_modules/") || norm.startsWith("node_modules"))) continue;
+				if (!opts.includeNodeModules && (norm.includes("node_modules/") || norm.startsWith("node_modules")))
+					continue;
 				const extName = path.extname(norm).toLowerCase();
-				if (!Object.hasOwn(extensions, extName) && !(opts.alsoKeepNames && Object.hasOwn(opts.alsoKeepNames, path.basename(norm)))) {
+				if (
+					!Object.hasOwn(extensions, extName) &&
+					!(opts.alsoKeepNames && Object.hasOwn(opts.alsoKeepNames, path.basename(norm)))
+				) {
 					continue;
 				}
 				const extracted = await reader.readFile(item.path);
@@ -275,7 +289,11 @@ async function collectSourceFiles(
 				await walk(full, rel, depth + 1);
 			} else if (d.isFile()) {
 				const extName = path.extname(d.name).toLowerCase();
-				if (!Object.hasOwn(extensions, extName) && !(opts.alsoKeepNames && Object.hasOwn(opts.alsoKeepNames, d.name))) continue;
+				if (
+					!Object.hasOwn(extensions, extName) &&
+					!(opts.alsoKeepNames && Object.hasOwn(opts.alsoKeepNames, d.name))
+				)
+					continue;
 				try {
 					const st = await fs.stat(full);
 					if (st.size > MAX_SCAN_FILE_BYTES) continue;
@@ -479,7 +497,8 @@ export async function buildJsFeatureGraph(
 		}
 
 		// CommonJS require(...)
-		const cjsRe = /(?:(?:const|let|var)\s+(?:([A-Za-z_$][\w$]*)|\{([^}]+)\})\s*=\s*)?require\s*\(\s*["']([^"']+)["']\s*\)/g;
+		const cjsRe =
+			/(?:(?:const|let|var)\s+(?:([A-Za-z_$][\w$]*)|\{([^}]+)\})\s*=\s*)?require\s*\(\s*["']([^"']+)["']\s*\)/g;
 		for (const m of text.matchAll(cjsRe)) {
 			const defName = m[1];
 			const namedBlock = m[2];
@@ -494,7 +513,10 @@ export async function buildJsFeatureGraph(
 				if (defName) symMap.set(defName, fnByName.get(defName) ?? targetModId);
 				if (namedBlock) {
 					for (const part of namedBlock.split(",")) {
-						const [orig, alias] = part.trim().split(/\s*:\s*/).map(s => s.trim());
+						const [orig, alias] = part
+							.trim()
+							.split(/\s*:\s*/)
+							.map(s => s.trim());
 						const localName = alias || orig;
 						if (localName && orig) {
 							symMap.set(localName, fnByName.get(orig) ?? targetModId);
@@ -542,7 +564,8 @@ export async function buildJsFeatureGraph(
 		}
 
 		// 2c. IPC send / invoke (literal + dynamic)
-		const ipcSendRe = /\b(?:ipcRenderer|webContents)\.(invoke|send|sendSync|postMessage)\s*\(\s*(?:(["'`])([^"'`]+)\2|([^,)\n]+))/g;
+		const ipcSendRe =
+			/\b(?:ipcRenderer|webContents)\.(invoke|send|sendSync|postMessage)\s*\(\s*(?:(["'`])([^"'`]+)\2|([^,)\n]+))/g;
 		for (const m of text.matchAll(ipcSendRe)) {
 			const method = m[1]!;
 			const literal = m[3];
@@ -607,7 +630,8 @@ export async function buildJsFeatureGraph(
 			}
 		}
 
-		const axiosRe = /\b(?:axios|httpClient|apiClient|client)\.(get|post|put|delete|patch|request)\s*\(\s*(?:(["'`])([^"'`]+)\2|([^,)\n]+))/g;
+		const axiosRe =
+			/\b(?:axios|httpClient|apiClient|client)\.(get|post|put|delete|patch|request)\s*\(\s*(?:(["'`])([^"'`]+)\2|([^,)\n]+))/g;
 		for (const m of text.matchAll(axiosRe)) {
 			const verb = m[1]!.toUpperCase();
 			const literal = m[3];
@@ -685,11 +709,17 @@ export async function buildJsFeatureGraph(
 			const line = getLineNumber(text, m.index ?? 0);
 			const owner = enclosingOwner(filePath, line);
 			const pId = `persist:indexedDB:${dbName}`;
-			acc.addNode({ id: pId, kind: "persistence", label: `indexedDB:${dbName}`, meta: { store: "indexedDB", dbName } });
+			acc.addNode({
+				id: pId,
+				kind: "persistence",
+				label: `indexedDB:${dbName}`,
+				meta: { store: "indexedDB", dbName },
+			});
 			acc.addEdge({ from: owner, to: pId, kind: "persists", file: filePath, line });
 		}
 
-		const fsPersistRe = /\b(?:fs|fsPromises)\.(readFile|writeFile|readFileSync|writeFileSync|appendFile)\s*\(\s*["']([^"']+)["']/g;
+		const fsPersistRe =
+			/\b(?:fs|fsPromises)\.(readFile|writeFile|readFileSync|writeFileSync|appendFile)\s*\(\s*["']([^"']+)["']/g;
 		for (const m of text.matchAll(fsPersistRe)) {
 			const op = m[1]!;
 			const fileRef = m[2]!;
@@ -712,7 +742,9 @@ export async function buildAndroidFeatureGraph(
 	targetPath: string,
 	options: { graphId?: string; maxFiles?: number } = {},
 ): Promise<FeatureGraph> {
-	const graphId = sanitizeGraphId(options.graphId || path.basename(targetPath, path.extname(targetPath)) || "android-app");
+	const graphId = sanitizeGraphId(
+		options.graphId || path.basename(targetPath, path.extname(targetPath)) || "android-app",
+	);
 	const acc = createGraphAccumulator(graphId, "android", targetPath);
 
 	const st = await fs.stat(targetPath);
@@ -724,10 +756,12 @@ export async function buildAndroidFeatureGraph(
 		acc.addNode({ id: modId, kind: "module", label: pkg });
 
 		const components = [
-			...((Array.isArray(raw.activities) ? raw.activities : []) as Array<string | Record<string, unknown>>).map(c => ({
-				kind: "activity",
-				item: c,
-			})),
+			...((Array.isArray(raw.activities) ? raw.activities : []) as Array<string | Record<string, unknown>>).map(
+				c => ({
+					kind: "activity",
+					item: c,
+				}),
+			),
 			...((Array.isArray(raw.services) ? raw.services : []) as Array<string | Record<string, unknown>>).map(c => ({
 				kind: "service",
 				item: c,
@@ -776,7 +810,14 @@ export async function buildAndroidFeatureGraph(
 				const compName = m[2]!;
 				const line = getLineNumber(text, m.index ?? 0);
 				const compId = `component:${compName}`;
-				acc.addNode({ id: compId, kind: "component", label: compName, file: f.path, line, meta: { component_type: compType } });
+				acc.addNode({
+					id: compId,
+					kind: "component",
+					label: compName,
+					file: f.path,
+					line,
+					meta: { component_type: compType },
+				});
 				acc.addEdge({ from: manifestId, to: compId, kind: "uses_component", file: f.path, line });
 			}
 			// Deep link schemes/hosts
@@ -795,8 +836,7 @@ export async function buildAndroidFeatureGraph(
 
 		// Java / Kotlin / Smali class node
 		const classMatch =
-			text.match(/\b(?:class|interface|object)\s+([A-Za-z_$][\w$]*)/) ??
-			text.match(/^\.class\s+[^L]*L([^;]+);/m);
+			text.match(/\b(?:class|interface|object)\s+([A-Za-z_$][\w$]*)/) ?? text.match(/^\.class\s+[^L]*L([^;]+);/m);
 		const className = classMatch?.[1]?.replace(/\//g, ".") || path.basename(f.path, path.extname(f.path));
 		const modId = `mod:${f.path}`;
 		acc.addNode({ id: modId, kind: "module", label: className, file: f.path, line: 1 });
@@ -854,7 +894,12 @@ export async function buildAndroidFeatureGraph(
 			const prefName = m[1]!;
 			const line = getLineNumber(text, m.index ?? 0);
 			const pId = `persist:SharedPreferences:${prefName}`;
-			acc.addNode({ id: pId, kind: "persistence", label: `SharedPreferences:${prefName}`, meta: { store: "SharedPreferences", name: prefName } });
+			acc.addNode({
+				id: pId,
+				kind: "persistence",
+				label: `SharedPreferences:${prefName}`,
+				meta: { store: "SharedPreferences", name: prefName },
+			});
 			acc.addEdge({ from: modId, to: pId, kind: "persists", file: f.path, line });
 		}
 		const roomRe = /@Entity\s*\(\s*tableName\s*=\s*"([^"]+)"/g;
@@ -954,7 +999,9 @@ export function traceFeatureFlow(
 			const targetNode = nodeById.get(nextId);
 			if (
 				targetNode &&
-				["endpoint", "ipc_channel", "route", "persistence", "component", "native_symbol"].includes(targetNode.kind) &&
+				["endpoint", "ipc_channel", "route", "persistence", "component", "native_symbol"].includes(
+					targetNode.kind,
+				) &&
 				paths.length < 40
 			) {
 				paths.push({ nodes: nextPathNodes, edge_kinds: nextPathEdges });
@@ -1032,7 +1079,16 @@ export async function loadFeatureGraph(
 export async function listFeatureGraphs(
 	projectRoot: string,
 	workspacePath = DEFAULT_WORKSPACE_DIR,
-): Promise<Array<{ graph_id: string; platform: string; target: string; node_count: number; edge_count: number; relative_path: string }>> {
+): Promise<
+	Array<{
+		graph_id: string;
+		platform: string;
+		target: string;
+		node_count: number;
+		edge_count: number;
+		relative_path: string;
+	}>
+> {
 	const dir = getFeatureGraphDir(projectRoot, workspacePath);
 	let entries: string[];
 	try {
@@ -1040,7 +1096,14 @@ export async function listFeatureGraphs(
 	} catch {
 		return [];
 	}
-	const out: Array<{ graph_id: string; platform: string; target: string; node_count: number; edge_count: number; relative_path: string }> = [];
+	const out: Array<{
+		graph_id: string;
+		platform: string;
+		target: string;
+		node_count: number;
+		edge_count: number;
+		relative_path: string;
+	}> = [];
 	for (const name of entries.sort()) {
 		if (!name.endsWith(".json") || name.endsWith(".trace.json")) continue;
 		try {

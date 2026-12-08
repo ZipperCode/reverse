@@ -1,54 +1,42 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { disableProvider, enableProvider } from "@reverse/coding-agent/capability";
 import { clearCache as clearFsCache } from "@reverse/coding-agent/capability/fs";
 import { clearAgentPluginRootCache } from "@reverse/coding-agent/discovery/agent-plugin-format";
+import { clearClaudePluginRootsCache, injectPluginDirRoots } from "@reverse/coding-agent/discovery/helpers";
 import {
 	clearReverseExtensionCliRoots,
 	injectReverseExtensionCliRoots,
 } from "@reverse/coding-agent/discovery/reverse-extension-roots";
-import { clearClaudePluginRootsCache, injectPluginDirRoots } from "@reverse/coding-agent/discovery/helpers";
+import * as agentParser from "@reverse/coding-agent/task/agents";
 import { discoverAgents } from "@reverse/coding-agent/task/discovery";
+import { createAgentFileCache } from "@reverse/coding-agent/task/discovery-cache";
 import { removeWithRetries } from "@reverse/utils";
 
-const REVERSE_AGENT_MD = [
-	"---",
-	"name: reverse-test-agent",
-	"description: REVERSE-native test agent.",
-	"---",
-	"You are a REVERSE task agent.",
-].join("\n");
+function markdown(name: string, description: string, body: string, model?: string, tools?: string): string {
+	const fields = [`name: ${name}`, `description: ${description}`];
+	if (model) fields.push(`model: ${model}`);
+	if (tools) fields.push(`tools: ${tools}`);
+	return ["---", ...fields, "---", body].join("\n");
+}
 
-const REVERSE_PLUGIN_AGENT_MD = [
-	"---",
-	"name: loom-verify-spec",
-	"description: Plugin-shipped verification agent.",
-	"---",
-	"You verify the loom spec.",
-].join("\n");
+const REVERSE_AGENT_MD = markdown("reverse-test-agent", "REVERSE-native test agent.", "You are an REVERSE task agent.");
+const CLAUDE_AGENT_MD = markdown("cc-test-agent", "Claude Code agent.", "body", "sonnet", "Read, Grep");
 
-const CLAUDE_AGENT_MD = [
-	"---",
-	"name: cc-test-agent",
-	"description: Test Claude Code agent.",
-	"tools: Read, Grep, Glob, Bash",
-	"model: sonnet",
-	"color: purple",
-	"---",
-	"You are a Claude Code custom subagent.",
-].join("\n");
+async function writeAgent(root: string, name: string, body: string): Promise<void> {
+	await Bun.write(path.join(root, "agents", `${name}.md`), body);
+}
 
 async function writeReversePluginAgent(home: string): Promise<void> {
 	const userPluginsRoot = path.join(home, ".reverse", "plugins");
 	const pluginRoot = path.join(userPluginsRoot, "node_modules", "loom");
-	await fs.mkdir(path.join(pluginRoot, "agents"), { recursive: true });
-	await fs.writeFile(
+	await Bun.write(
 		path.join(pluginRoot, "package.json"),
 		JSON.stringify({ name: "loom", version: "1.0.0", reverse: { version: "1.0.0" } }),
 	);
-	await fs.writeFile(
+	await Bun.write(
 		path.join(userPluginsRoot, "package.json"),
 		JSON.stringify({
 			name: "reverse-plugins-root",
@@ -56,18 +44,14 @@ async function writeReversePluginAgent(home: string): Promise<void> {
 			dependencies: { loom: "1.0.0" },
 		}),
 	);
-	await fs.writeFile(path.join(pluginRoot, "agents", "loom-verify-spec.md"), REVERSE_PLUGIN_AGENT_MD);
+	await writeAgent(pluginRoot, "loom-verify-spec", markdown("loom-verify-spec", "Plugin agent.", "Verify the spec."));
 }
 
-function agentMd(name: string, model: string): string {
-	return ["---", `name: ${name}`, `description: ${name} probe.`, `model: ${model}`, "---", `body ${name}`].join("\n");
-}
-
-// Register a reverse-installed marketplace plugin via the REVERSE plugin registry
-// (`~/.reverse/plugins/installed_plugins.json`), the path listClaudePluginRoots
-// reads as origin "reverse" — distinct from the node_modules path above. `manifest`
+// Register an omp-installed marketplace plugin via the OMP plugin registry
+// (`~/.omp/plugins/installed_plugins.json`), the path listClaudePluginRoots
+// reads as origin "omp" — distinct from the node_modules path above. `manifest`
 // controls the declared plugin dialect: `.reverse-plugin/plugin.json` (REVERSE-native),
-// `.claude-plugin/plugin.json` (Claude Code), `both` (REVERSE wins by precedence),
+// `.claude-plugin/plugin.json` (Claude Code), `both` (OMP wins by precedence),
 // or `none` (bare directory).
 async function writeReverseMarketplacePlugin(
 	home: string,
@@ -75,35 +59,23 @@ async function writeReverseMarketplacePlugin(
 		agentName: string;
 		model: string;
 		manifest: "reverse" | "claude" | "both" | "none";
+		tools?: string;
 	},
 ): Promise<void> {
 	const pluginRoot = path.join(home, "marketplace-cache", options.agentName);
-	await fs.mkdir(path.join(pluginRoot, "agents"), { recursive: true });
-	await fs.writeFile(
-		path.join(pluginRoot, "agents", `${options.agentName}.md`),
-		agentMd(options.agentName, options.model),
-	);
-
-	const wantsReverse = options.manifest === "reverse" || options.manifest === "both";
-	const wantsClaude = options.manifest === "claude" || options.manifest === "both";
-	if (wantsReverse) {
-		await fs.mkdir(path.join(pluginRoot, ".reverse-plugin"), { recursive: true });
-		await fs.writeFile(
-			path.join(pluginRoot, ".reverse-plugin", "plugin.json"),
-			JSON.stringify({ name: options.agentName }),
-		);
-	}
-	if (wantsClaude) {
-		await fs.mkdir(path.join(pluginRoot, ".claude-plugin"), { recursive: true });
-		await fs.writeFile(
-			path.join(pluginRoot, ".claude-plugin", "plugin.json"),
-			JSON.stringify({ name: options.agentName }),
-		);
+	const { agentName, manifest, model, tools } = options;
+	await writeAgent(pluginRoot, agentName, markdown(agentName, "Plugin probe.", "body", model, tools));
+	for (const dialect of ["reverse", "claude"]) {
+		if (manifest === dialect || manifest === "both") {
+			await Bun.write(
+				path.join(pluginRoot, `.${dialect}-plugin`, "plugin.json"),
+				JSON.stringify({ name: agentName }),
+			);
+		}
 	}
 
 	const registryDir = path.join(home, ".reverse", "plugins");
-	await fs.mkdir(registryDir, { recursive: true });
-	await fs.writeFile(
+	await Bun.write(
 		path.join(registryDir, "installed_plugins.json"),
 		JSON.stringify({
 			version: 1,
@@ -121,7 +93,7 @@ describe("discoverAgents", () => {
 	let projectDir: string;
 
 	beforeEach(async () => {
-		tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "reverse-task-agent-discovery-"));
+		tempHome = await fs.mkdtemp(path.join(os.tmpdir(), "omp-task-agent-discovery-"));
 		projectDir = path.join(tempHome, "project");
 		await fs.mkdir(projectDir, { recursive: true });
 	});
@@ -136,14 +108,14 @@ describe("discoverAgents", () => {
 		await removeWithRetries(tempHome);
 	});
 
-	test("loads REVERSE agents but skips Claude Code custom agents", async () => {
+	test("loads OMP agents but skips Claude Code custom agents", async () => {
 		await fs.mkdir(path.join(projectDir, ".reverse", "agents"), { recursive: true });
-		await fs.writeFile(path.join(projectDir, ".reverse", "agents", "reverse-test-agent.md"), REVERSE_AGENT_MD);
+		await Bun.write(path.join(projectDir, ".reverse", "agents", "reverse-test-agent.md"), REVERSE_AGENT_MD);
 
 		await fs.mkdir(path.join(tempHome, ".claude", "agents"), { recursive: true });
-		await fs.writeFile(path.join(tempHome, ".claude", "agents", "user-cc-test-agent.md"), CLAUDE_AGENT_MD);
+		await Bun.write(path.join(tempHome, ".claude", "agents", "user-cc-test-agent.md"), CLAUDE_AGENT_MD);
 		await fs.mkdir(path.join(projectDir, ".claude", "agents"), { recursive: true });
-		await fs.writeFile(path.join(projectDir, ".claude", "agents", "project-cc-test-agent.md"), CLAUDE_AGENT_MD);
+		await Bun.write(path.join(projectDir, ".claude", "agents", "project-cc-test-agent.md"), CLAUDE_AGENT_MD);
 
 		const { agents, projectAgentsDir } = await discoverAgents(projectDir, tempHome);
 		const names = agents.map(agent => agent.name);
@@ -153,54 +125,79 @@ describe("discoverAgents", () => {
 		expect(projectAgentsDir).toBe(path.join(projectDir, ".reverse", "agents"));
 	});
 
-	test("loads agents from REVERSE npm plugins under <home>/.reverse/plugins/node_modules", async () => {
-		await writeReversePluginAgent(tempHome);
+	test("reuses a persisted parse, but reparses a same-size edit with a restored mtime", async () => {
+		const file = path.join(projectDir, "probe.md");
+		const snapshot = path.join(tempHome, "cache", "agents.bin");
+		const mtime = new Date("2024-01-01T00:00:00Z");
+		await Bun.write(file, REVERSE_AGENT_MD);
+		await fs.utimes(file, mtime, mtime);
 
-		const { agents } = await discoverAgents(projectDir, tempHome);
-		const names = agents.map(agent => agent.name);
+		const cold = createAgentFileCache(snapshot);
+		const original = await cold.load(file, "project");
+		await cold.save();
 
-		expect(names).toContain("loom-verify-spec");
+		const parse = spyOn(agentParser, "parseAgent");
+		try {
+			const warm = createAgentFileCache(snapshot);
+			expect(await warm.load(file, "project")).toEqual(original);
+			expect(parse).not.toHaveBeenCalled();
+
+			await Bun.write(file, REVERSE_AGENT_MD.replace("You are", "You use"));
+			await fs.utimes(file, mtime, mtime);
+			const edited = createAgentFileCache(snapshot);
+			expect((await edited.load(file, "project"))?.systemPrompt).toBe("You use an REVERSE task agent.");
+			expect(parse).toHaveBeenCalledTimes(1);
+
+			await Bun.write(snapshot, "not a cache");
+			const corrupt = createAgentFileCache(snapshot);
+			expect((await corrupt.load(file, "project"))?.systemPrompt).toBe("You use an REVERSE task agent.");
+			expect(parse).toHaveBeenCalledTimes(2);
+		} finally {
+			parse.mockRestore();
+		}
 	});
 
-	test("excludes REVERSE npm plugin agents when reverse-plugins is disabled", async () => {
+	test("rescans additions and removals and promotes the next definition of the same name", async () => {
+		const dir = path.join(projectDir, ".reverse", "agents");
+		const first = path.join(dir, "01-primary.md");
+		await fs.mkdir(dir, { recursive: true });
+		await Bun.write(first, REVERSE_AGENT_MD);
+		await Bun.write(path.join(dir, "02-fallback.md"), REVERSE_AGENT_MD.replace("You are", "You were"));
+
+		const before = await discoverAgents(projectDir, tempHome);
+		expect(before.agents.find(agent => agent.name === "reverse-test-agent")?.filePath).toBe(first);
+
+		await fs.unlink(first);
+		await Bun.write(path.join(dir, "03-new.md"), REVERSE_AGENT_MD.replace("reverse-test-agent", "reverse-new-agent"));
+		const after = await discoverAgents(projectDir, tempHome);
+		expect(after.agents.find(agent => agent.name === "reverse-test-agent")?.systemPrompt).toBe(
+			"You were an REVERSE task agent.",
+		);
+		expect(after.agents.some(agent => agent.name === "reverse-new-agent")).toBe(true);
+	});
+
+	test.each([true, false])("discovers npm plugin agents only when reverse-plugins=%s", async enabled => {
 		await writeReversePluginAgent(tempHome);
-		disableProvider("reverse-plugins");
-
+		if (!enabled) disableProvider("reverse-plugins");
 		const { agents } = await discoverAgents(projectDir, tempHome);
-		const names = agents.map(agent => agent.name);
-
-		expect(names).not.toContain("loom-verify-spec");
+		expect(agents.some(agent => agent.name === "loom-verify-spec")).toBe(enabled);
 	});
 
 	test("CLI extension agents win over project `extensions:` settings on dedup", async () => {
-		// listReverseExtensionRoots returns roots in source-precedence order
+		// listOmpExtensionRoots returns roots in source-precedence order
 		// (CLI > project settings > user settings > installed plugins). Agents
 		// must honor that order so the `task` surface dedups identically to
 		// the skills/hooks/tools surface in discovery/reverse-plugins.ts.
 		const cliExt = path.join(tempHome, "cli-ext");
 		const projectExt = path.join(tempHome, "project-ext");
-		await fs.mkdir(path.join(cliExt, "agents"), { recursive: true });
-		await fs.mkdir(path.join(projectExt, "agents"), { recursive: true });
-		await fs.writeFile(
-			path.join(cliExt, "agents", "collide.md"),
-			["---", "name: collide", "description: from-cli", "---", "cli body"].join("\n"),
-		);
-		await fs.writeFile(
-			path.join(projectExt, "agents", "collide.md"),
-			["---", "name: collide", "description: from-project-settings", "---", "project body"].join("\n"),
-		);
-
-		await fs.mkdir(path.join(projectDir, ".reverse"), { recursive: true });
-		await fs.writeFile(
-			path.join(projectDir, ".reverse", "settings.json"),
-			JSON.stringify({ extensions: [projectExt] }),
-		);
+		await writeAgent(cliExt, "collide", markdown("collide", "from-cli", "cli body"));
+		await writeAgent(projectExt, "collide", markdown("collide", "from-project-settings", "project body"));
+		await Bun.write(path.join(projectDir, ".reverse", "settings.json"), JSON.stringify({ extensions: [projectExt] }));
 		injectReverseExtensionCliRoots([cliExt], tempHome, projectDir);
 
 		const { agents } = await discoverAgents(projectDir, tempHome);
 		const collide = agents.find(agent => agent.name === "collide");
 
-		expect(collide).toBeDefined();
 		expect(collide?.description).toBe("from-cli");
 		expect(collide?.filePath).toBe(path.join(cliExt, "agents", "collide.md"));
 	});
@@ -214,14 +211,9 @@ describe("discoverAgents", () => {
 			[explicitExt, "explicit-agent"],
 			[settingsExt, "settings-agent"],
 		] as const) {
-			await fs.mkdir(path.join(root, "agents"), { recursive: true });
-			await fs.writeFile(
-				path.join(root, "agents", `${name}.md`),
-				["---", `name: ${name}`, `description: ${name}`, "---", `${name} body`].join("\n"),
-			);
+			await writeAgent(root, name, markdown(name, name, "body"));
 		}
-		await fs.mkdir(path.join(projectDir, ".reverse"), { recursive: true });
-		await fs.writeFile(
+		await Bun.write(
 			path.join(projectDir, ".reverse", "settings.json"),
 			JSON.stringify({ extensions: [settingsExt] }),
 		);
@@ -237,21 +229,14 @@ describe("discoverAgents", () => {
 		const names = agents.map(agent => agent.name);
 
 		expect(names).toContain("explicit-agent");
-		expect(names).not.toEqual(expect.arrayContaining(["stale-agent", "settings-agent", "loom-verify-spec"]));
+		for (const name of ["stale-agent", "settings-agent", "loom-verify-spec"]) expect(names).not.toContain(name);
 	});
 
-	test("discovers agents from a --plugin-dir root with the foreign claude-plugins opt-in off (#11151)", async () => {
+	test("discovers agents from a user-scope --plugin-dir root (#11151)", async () => {
 		// `--plugin-dir` roots ride the shared plugin registry as user-scope, origin
-		// "plugin-dir" entries. The claude-plugins foreign opt-in is off by default, so
-		// gating user-scope roots purely on scope (as before) dropped these agents.
+		// "plugin-dir" entries; user-scope roots must not be dropped.
 		const pluginDir = path.join(tempHome, "my-plugin");
-		await fs.mkdir(path.join(pluginDir, "agents"), { recursive: true });
-		await fs.writeFile(
-			path.join(pluginDir, "agents", "plugin-dir-agent.md"),
-			["---", "name: plugin-dir-agent", "description: agent shipped in a --plugin-dir plugin.", "---", "body"].join(
-				"\n",
-			),
-		);
+		await writeAgent(pluginDir, "plugin-dir-agent", markdown("plugin-dir-agent", "Explicit plugin agent.", "body"));
 		await injectPluginDirRoots(tempHome, [pluginDir], projectDir);
 
 		const { agents } = await discoverAgents(projectDir, tempHome);
@@ -260,55 +245,37 @@ describe("discoverAgents", () => {
 		expect(names).toContain("plugin-dir-agent");
 	});
 
-	test("honors model frontmatter of REVERSE-native reverse-installed marketplace plugin agents (#12028)", async () => {
-		// reverse-installed marketplace plugins ride the shared plugin registry as
-		// origin "reverse" roots. A REVERSE-native package (no Claude manifest) uses REVERSE
-		// model selectors, so `model:` must survive discovery.
-		enableProvider("claude-plugins");
-		await writeReverseMarketplacePlugin(tempHome, {
-			agentName: "reverse-probe",
-			model: '["@advisor", "@smol"]',
-			manifest: "none",
-		});
-
-		const { agents } = await discoverAgents(projectDir, tempHome);
-		const agent = agents.find(candidate => candidate.name === "reverse-probe");
-
-		expect(agent).toBeDefined();
-		expect(agent?.model).toEqual(["@advisor", "@smol"]);
-	});
-
-	test("drops model frontmatter of a Claude-format plugin installed via the REVERSE registry (#12031 review)", async () => {
-		// origin "reverse" but a `.claude-plugin` package: its `model: sonnet` is a
-		// Claude alias, not a REVERSE selector, so it must still be stripped.
-		enableProvider("claude-plugins");
-		await writeReverseMarketplacePlugin(tempHome, {
-			agentName: "claude-probe",
-			model: "sonnet",
+	// omp-installed marketplace plugins use their manifest dialect, not the install origin (#12028, #12031).
+	const requestedTools = "Read, WebFetch, TodoWrite, AskUserQuestion, MultiEdit, Agent";
+	test.each([
+		{ manifest: "none", expectedModel: ["@advisor", "@smol"] },
+		{ manifest: "both", expectedModel: ["@advisor", "@smol"] },
+		{
 			manifest: "claude",
-		});
-
-		const { agents } = await discoverAgents(projectDir, tempHome);
-		const agent = agents.find(candidate => candidate.name === "claude-probe");
-
-		expect(agent).toBeDefined();
-		expect(agent?.model).toBeUndefined();
-	});
-
-	test("honors model frontmatter when a plugin declares both REVERSE and Claude manifests (#12031 review)", async () => {
-		// `.reverse-plugin/plugin.json` wins over a sibling `.claude-plugin/plugin.json`,
-		// mirroring the MCP-config precedence, so REVERSE selectors survive.
+			expectedModel: undefined,
+			expectedTools: ["read", "todo", "ask", "edit", "task"],
+			spawns: "*",
+		},
+		{
+			manifest: "reverse",
+			expectedModel: ["@advisor", "@smol"],
+			expectedTools: ["read", "WebFetch", "TodoWrite", "AskUserQuestion", "MultiEdit", "Agent"],
+		},
+	] as const)("applies the marketplace agent dialect for $manifest", async row => {
 		enableProvider("claude-plugins");
 		await writeReverseMarketplacePlugin(tempHome, {
-			agentName: "hybrid-probe",
-			model: '["@advisor", "@smol"]',
-			manifest: "both",
+			agentName: "probe",
+			manifest: row.manifest,
+			model: row.manifest === "claude" ? "sonnet" : '["@advisor", "@smol"]',
+			tools: "expectedTools" in row ? requestedTools : undefined,
 		});
-
 		const { agents } = await discoverAgents(projectDir, tempHome);
-		const agent = agents.find(candidate => candidate.name === "hybrid-probe");
-
-		expect(agent).toBeDefined();
-		expect(agent?.model).toEqual(["@advisor", "@smol"]);
+		const found = agents.find(agent => agent.name === "probe");
+		if (!found) throw new Error("Expected marketplace agent");
+		expect(found.model).toEqual(row.expectedModel && [...row.expectedModel]);
+		if (row.expectedTools) {
+			expect(found.tools).toEqual([...row.expectedTools]);
+			expect(found.spawns).toBe("spawns" in row ? row.spawns : undefined);
+		}
 	});
 });

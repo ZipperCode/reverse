@@ -4,8 +4,8 @@
  * warn about the accounts the salvage planners would act on.
  */
 import type { UsageLimit, UsageReport, UsageResetCredit, UsageResetCreditDetail, UsageResetCredits } from "@reverse/ai";
-import { truncateToWidth } from "@reverse/tui";
-import { bankedResetCreditExpiryMs } from "@reverse/tui/overlays/usage-display";
+import { truncateToWidth } from "../utils/text-width";
+import { bankedResetCreditExpiryMs } from "./usage-display";
 import { formatDuration, sanitizeText } from "@reverse/utils";
 import type { Settings } from "../config/settings";
 import { formatActiveAccountLabel, usageReportIdentity } from "../slash-commands/helpers/active-oauth-account";
@@ -14,6 +14,7 @@ import {
 	type ClaudeResetAction,
 	type ClaudeResetSkip,
 	claudeCoveredLimits,
+	claudeResetWindow,
 	fullestClaudeLimit,
 	planClaudeResetRedemptions,
 } from "./claude-auto-reset";
@@ -26,16 +27,17 @@ import {
 	planCodexResetRedemptions,
 	resetAccountLockKey,
 	resetPlanSettings,
+	resetWindowMode,
 	SALVAGE_MIN_USED_FRACTION,
-	shouldEvaluateCodexAutoRedeem,
-	shouldPromptCodexAutoRedeem,
 } from "./codex-auto-reset";
 import {
 	cfgClaudeResets,
-	cfgClaudeResetsAutoRedeem,
 	cfgCodexResets,
-	cfgCodexResetsAutoRedeem,
+	cfgCodexResetsExpirySalvage,
 	type ResetAutoRedeemMode,
+	type ResetWindow,
+	resetWindowModes,
+	resetWindowSettings,
 } from "./settings";
 
 const SOON_MS = 7 * 24 * 3_600_000;
@@ -58,6 +60,8 @@ export interface ResetExpiryWarning {
 	/** The chat window the salvage planner measures for this account. */
 	limit: UsageLimit;
 	usedFraction: number;
+	/** Window whose consent governs spending the warned reset; absent when either chat window could. */
+	window: ResetWindow | undefined;
 }
 
 /**
@@ -106,9 +110,15 @@ export function classifyResetExpiry(report: UsageReport, nowMs: number): ResetEx
 
 	const tier = remainingMs <= IMMINENT_MS ? "imminent" : "soon";
 	const horizonMs = tier === "imminent" ? IMMINENT_MS : SOON_MS;
+	const windowOf = (credit: UsageResetCreditDetail, limit: UsageLimit): ResetWindow | undefined =>
+		provider === "openai-codex" ? codexWindow?.window : claudeResetWindow(credit, [limit.id]);
+	const window = windowOf(warned.credit, fullest.limit);
+	// Count only resets the warned one's setting decides, so the count and the verdict agree.
 	let count = 0;
 	for (const { credit, expiresAtMs } of credits) {
-		if (expiresAtMs - nowMs <= horizonMs && worth(credit)) count += credit.remainingCount ?? 1;
+		if (expiresAtMs - nowMs > horizonMs) continue;
+		const worthy = worth(credit);
+		if (worthy && windowOf(credit, worthy.limit) === window) count += credit.remainingCount ?? 1;
 	}
 	return {
 		provider,
@@ -117,6 +127,7 @@ export function classifyResetExpiry(report: UsageReport, nowMs: number): ResetEx
 		expiresAtMs: warned.expiresAtMs,
 		usableNow: spendableNow(provider, report.resetCredits, warned.credit),
 		...fullest,
+		window,
 	};
 }
 
@@ -138,15 +149,16 @@ function spendableNow(
 
 /**
  * What an open interactive reverse session does with an account's soonest expiring saved
- * reset. `kind` comes from the provider's `autoRedeem` setting alone: `auto`
- * spends it by its last five minutes if the provider still allows it then,
- * `ask` prompts first, `off` leaves it. `eligibleNow` is the salvage planner's
- * answer for this report today; usage can change it before the reset expires.
+ * reset, from the consent of the window that governs it: `auto` spends it by its
+ * last five minutes if the provider still allows it then, `ask` prompts first,
+ * `off` leaves it. `eligibleNow` is the salvage planner's answer for this report
+ * today; usage can change it before the reset expires.
  */
 export interface ResetSpendVerdict {
 	kind: "auto" | "ask" | "off";
-	setting: "codexResets.autoRedeem" | "claudeResets.autoRedeem";
-	mode: ResetAutoRedeemMode;
+	/** The setting key or keys that decide it. */
+	setting: string;
+	mode: ResetAutoRedeemMode | false;
 	eligibleNow: boolean;
 }
 
@@ -156,14 +168,18 @@ export function resetSpendVerdict(
 	settings: Settings,
 	nowMs: number,
 ): ResetSpendVerdict {
-	const autoRedeem = warning.provider === "anthropic" ? cfgClaudeResetsAutoRedeem : cfgCodexResetsAutoRedeem;
-	const mode = autoRedeem.get(settings);
-	const kind = !shouldEvaluateCodexAutoRedeem(mode) ? "off" : shouldPromptCodexAutoRedeem(mode) ? "ask" : "auto";
+	const salvageDisabled = warning.provider === "openai-codex" && !cfgCodexResetsExpirySalvage.get(settings);
+	const mode = salvageDisabled ? false : resetWindowMode(resetWindowModes(warning.provider, settings), warning.window);
+	const kind = mode === false || mode === "no" ? "off" : mode === "unset" ? "ask" : "auto";
+	const windows: readonly ResetWindow[] = warning.window ? [warning.window] : ["5h", "weekly"];
+	const setting = salvageDisabled
+		? cfgCodexResetsExpirySalvage.id
+		: windows.map(window => resetWindowSettings[warning.provider][window]?.id).join(" + ");
 	const plan = planAsLastChance(report, warning, settings, nowMs);
 	// A stale report says nothing about eligibility: the sweep plans only after a fresh fetch.
 	const eligibleNow =
 		plan.actions[0]?.expiresInMs === IMMINENT_RESET_EXPIRY_MS || plan.skipped[0]?.reason === "stale-report";
-	return { kind, setting: autoRedeem.id, mode, eligibleNow };
+	return { kind, setting, mode, eligibleNow };
 }
 
 /**
@@ -203,7 +219,10 @@ function planAsLastChance(
 			trigger: "sweep",
 			provider: "",
 			modelId: "",
-			settings: resetPlanSettings({ ...cfgCodexResets.get(settings), autoRedeem: "yes" }),
+			settings: {
+				...resetPlanSettings({ "5h": "yes", weekly: "yes" }, cfgCodexResets.get(settings)),
+				expirySalvage: true,
+			},
 			identity: undefined,
 			reports: [{ ...lastChance, metadata: { ...report.metadata, resetCreditCredentialId: credentialId } }],
 			...episodes,
@@ -215,7 +234,7 @@ function planAsLastChance(
 		trigger: "sweep",
 		provider: "",
 		modelId: "",
-		settings: resetPlanSettings({ ...cfgClaudeResets.get(settings), autoRedeem: "yes" }),
+		settings: resetPlanSettings({ "5h": "yes", weekly: "yes", fable: "yes" }, cfgClaudeResets.get(settings)),
 		reports: [lastChance],
 		statuses: [
 			{

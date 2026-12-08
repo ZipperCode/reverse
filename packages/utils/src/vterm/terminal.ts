@@ -1,3 +1,4 @@
+import { segmentGraphemes } from "../graphemes";
 import {
 	BufferLine,
 	type BufferState,
@@ -8,14 +9,12 @@ import {
 	sharedBlankCell,
 } from "./buffer";
 
-const segmenter = new Intl.Segmenter();
-
 /** Construction options supported by the headless virtual terminal. */
 export interface TerminalOptions {
 	cols?: number;
 	rows?: number;
 	scrollback?: number;
-	/** Move to column zero on line feeds when output has no PTY line discipline. */
+	/** Treat `\n` as `\r\n`, as xterm does: output that no PTY line discipline translated starts each line at column 0. */
 	convertEol?: boolean;
 	allowProposedApi?: boolean;
 	disableStdin?: boolean;
@@ -153,7 +152,11 @@ export class Terminal {
 		if (callback) queueMicrotask(callback);
 	}
 
-	/** Drop copied normal-buffer history without resetting the screen, cursor or parser. */
+	/**
+	 * Drops the normal buffer's scrollback rows, leaving the screen, the cursor and the parser
+	 * mid-sequence as they are. Not in xterm: a reader that copies rows out as they scroll off the
+	 * screen calls it to keep the buffer from trimming rows it has not read.
+	 */
 	discardScrollback(): void {
 		const normal = this.#normal;
 		if (normal.baseY === 0) return;
@@ -267,7 +270,7 @@ export class Terminal {
 			while (clusterEnd < end && !(text.charCodeAt(clusterEnd) < 0x80 && text.charCodeAt(clusterEnd - 1) < 0x80)) {
 				clusterEnd++;
 			}
-			for (const part of segmenter.segment(text.slice(index, clusterEnd))) this.#print(part.segment);
+			for (const part of segmentGraphemes(text.slice(index, clusterEnd))) this.#print(part.segment);
 			index = clusterEnd;
 		}
 	}

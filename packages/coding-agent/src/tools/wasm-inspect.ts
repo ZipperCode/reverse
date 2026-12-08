@@ -2,8 +2,9 @@ import type { Stats } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
+import { Process } from "@reverse/natives";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import type { ToolSession } from ".";
 import {
 	checkToolRequirements,
@@ -873,7 +874,7 @@ export function wabtDependency(which?: SkillRequirementWhich): WasmDependencySta
 	const requirements: ToolRequirement[] = [{ id: "wabt" }];
 	const [status] = checkToolRequirements(requirements, which ? { which } : undefined);
 	const found = status?.foundPath ?? null;
-	const basename = found ? path.basename(found).replace(/\.exe$/i, "") : "";
+	const basename = found ? path.basename(found).replace(/\.(?:exe|cmd|bat)$/i, "") : "";
 	const available = basename === "wasm2wat";
 	const platform: SkillToolPlatform =
 		process.platform === "darwin" ? "darwin" : process.platform === "win32" ? "win32" : "linux";
@@ -904,23 +905,51 @@ async function runWasm2Wat(
 	timeoutMs: number,
 	signal?: AbortSignal,
 ): Promise<WatRunResult> {
-	const child = Bun.spawn([binary, filePath], {
-		stdout: "pipe",
-		stderr: "pipe",
-		stdin: "ignore",
-	});
+	const isWinBatch = process.platform === "win32" && /\.(?:bat|cmd)$/i.test(binary);
+	const quoteCmdToken = (token: string): string =>
+		/[\s"&|<>^()]/.test(token) ? `"${token.replace(/"/g, '\\"')}"` : token;
+	const child = isWinBatch
+		? Bun.spawn(
+				[
+					process.env.ComSpec || "cmd.exe",
+					"/d",
+					"/s",
+					"/c",
+					`"${[binary, filePath].map(quoteCmdToken).join(" ")}"`,
+				],
+				{
+					stdout: "pipe",
+					stderr: "pipe",
+					stdin: "ignore",
+					windowsVerbatimArguments: true,
+				},
+			)
+		: Bun.spawn([binary, filePath], {
+				stdout: "pipe",
+				stderr: "pipe",
+				stdin: "ignore",
+			});
+	const rootProcess = Process.fromPid(child.pid);
+	const killChild = () => {
+		try {
+			rootProcess?.killTree();
+		} catch {}
+		try {
+			child.kill();
+		} catch {}
+	};
 	let timedOut = false;
 	const timer = setTimeout(() => {
 		timedOut = true;
-		child.kill();
+		killChild();
 	}, timeoutMs);
 	const onAbort = () => {
-		child.kill();
+		killChild();
 	};
 	signal?.addEventListener("abort", onAbort, { once: true });
 	try {
 		const [stdout, stderr, exitCode] = await Promise.all([
-			readCapped(child.stdout, maxBytes, () => child.kill()),
+			readCapped(child.stdout, maxBytes, killChild),
 			readCapped(child.stderr, 16 * 1024),
 			child.exited,
 		]);
@@ -967,7 +996,7 @@ export class WasmInspectTool implements AgentTool<typeof wasmInspectSchema, Wasm
 		throwIfAborted(signal);
 		const requestedPath = params.path.trim();
 		if (requestedPath.length === 0) throw new ToolError("path is required");
-		const absolutePath = resolveReadPath(requestedPath, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedPath, this.session.cwd);
 		const limit = Math.min(MAX_LIST_LIMIT, Math.max(1, Math.floor(params.limit ?? DEFAULT_LIST_LIMIT)));
 		const skip = Math.max(0, Math.floor(params.skip ?? 0));
 

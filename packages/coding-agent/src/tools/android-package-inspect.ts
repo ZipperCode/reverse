@@ -4,7 +4,7 @@ import { readFile, stat } from "node:fs/promises";
 import * as zlib from "node:zlib";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import { XMLParser } from "@reverse/utils/xml";
 import androidPackageInspectDescription from "../prompts/tools/android-package-inspect.md" with { type: "text" };
@@ -2307,7 +2307,7 @@ export class AndroidPackageInspectTool implements AgentTool<
 			throw new ToolError("Missing required parameter 'path' (or alias 'target')");
 		}
 
-		const resolvedPath = resolveReadPath(targetPath, this.session.cwd);
+		const resolvedPath = await resolveReadPath(targetPath, this.session.cwd);
 
 		let fileStat: Stats;
 		try {
@@ -2744,7 +2744,7 @@ export class AndroidPackageInspectTool implements AgentTool<
 		if (!metadata) {
 			// Manifest is compiled protobuf or unsupported format (common in AAB)
 			if (params.use_bridge) {
-				const resolved = resolveReadPath(targetPath, this.session.cwd);
+				const resolved = await resolveReadPath(targetPath, this.session.cwd);
 				const bridge = await runAapt2Bridge(resolved, this.options.which, signal);
 				if (bridge.available && bridge.output) {
 					return {

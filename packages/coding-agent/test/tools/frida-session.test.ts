@@ -34,10 +34,10 @@ function createTestSession(
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		...(options.allocateArtifact
 			? {
-					allocateOutputArtifact: async (prefix: string) => {
+					allocateOutputArtifact: async (prefix = "frida_session") => {
 						artifactCounter++;
 						const id = `${prefix}_test_artifact_${artifactCounter}`;
 						const artifactPath = path.join(cwd, `${id}.json`);

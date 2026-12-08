@@ -24,8 +24,8 @@ import type {
 	ToolApprovalDecision,
 } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import type { OutputMeta } from "@reverse/tui/tools/output-meta";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import type { OutputMeta } from "./output-meta";
+import { ToolError } from "./tool-errors";
 import { $which, prompt, WhichCachePolicy } from "@reverse/utils";
 import deobfuscateDescription from "../prompts/tools/deobfuscate.md" with { type: "text" };
 import { resolveProtectionTool } from "../extensibility/protection-toolchain";
@@ -836,7 +836,7 @@ export class DeobfuscateTool implements AgentTool<typeof deobfuscateSchema, Deob
 			throw new ToolError("jadx backend requires 'path' specifying target APK or DEX file.");
 		}
 
-		const resolvedTarget = resolveReadPath(params.path, this.session.cwd);
+		const resolvedTarget = await resolveReadPath(params.path, this.session.cwd);
 		const stat = await fs.promises.stat(resolvedTarget).catch((err: unknown) => {
 			const msg = err instanceof Error ? err.message : String(err);
 			throw new ToolError(`Target APK/DEX file not found: ${resolvedTarget} (${msg})`);
@@ -998,7 +998,7 @@ export class DeobfuscateTool implements AgentTool<typeof deobfuscateSchema, Deob
 			);
 		}
 
-		const resolvedTarget = resolveReadPath(params.path, this.session.cwd);
+		const resolvedTarget = await resolveReadPath(params.path, this.session.cwd);
 		const stat = await fs.promises.stat(resolvedTarget).catch((err: unknown) => {
 			const msg = err instanceof Error ? err.message : String(err);
 			throw new ToolError(`Target binary/IDB file not found: ${resolvedTarget} (${msg})`);
@@ -1161,7 +1161,7 @@ export class DeobfuscateTool implements AgentTool<typeof deobfuscateSchema, Deob
 			throw new ToolError("simplify backend requires 'path' specifying target APK or DEX file.");
 		}
 
-		const resolvedTarget = resolveReadPath(params.path, this.session.cwd);
+		const resolvedTarget = await resolveReadPath(params.path, this.session.cwd);
 		const stat = await fs.promises.stat(resolvedTarget).catch((err: unknown) => {
 			const msg = err instanceof Error ? err.message : String(err);
 			throw new ToolError(`Target APK/DEX file not found: ${resolvedTarget} (${msg})`);
@@ -1386,7 +1386,7 @@ export class DeobfuscateTool implements AgentTool<typeof deobfuscateSchema, Deob
 
 		// ABI and package discovery from APK path if provided
 		if (params.path) {
-			const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+			const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 			const apkStat = await fs.promises.stat(resolvedPath).catch(() => null);
 			if (apkStat && apkStat.isFile() && resolvedPath.endsWith(".apk")) {
 				if (apkStat.size > 500 * 1024 * 1024) {

@@ -12,7 +12,7 @@ import {
 import { SKILL_TOOL_CATALOG, type SkillToolPlatform } from "../extensibility/skill-tool-catalog";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 
 const r2InspectSchema = type({
@@ -913,7 +913,7 @@ export class R2InspectTool implements AgentTool<typeof r2InspectSchema, R2Inspec
 		const reference = validatedReference(params, action);
 		const referenceDefaulted = reference === undefined && (action === "disasm" || action === "decompile");
 		const effectiveRef = reference ? reference.value : referenceDefaulted ? "entry0" : undefined;
-		const absolutePath = resolveReadPath(requestedPath, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedPath, this.session.cwd);
 
 		let info: Stats;
 		try {

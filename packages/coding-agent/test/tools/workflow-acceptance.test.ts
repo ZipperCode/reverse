@@ -30,7 +30,7 @@ function createSession(
 		hasUI,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		getToolContext: () =>
 			({
 				hasUI,

@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@reverse/agent";
 import { stableStringifyJson } from "@reverse/utils";
-import { type Goal } from "@reverse/tui/tools/goal";
+import { type Goal } from "../tools/details/goal";
 import type { UsageStatistics } from "../session/session-entries";
 
 export interface GoalModeState {

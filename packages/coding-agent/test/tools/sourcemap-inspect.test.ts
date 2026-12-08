@@ -19,7 +19,7 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 
@@ -354,7 +354,7 @@ describe("sourcemap_inspect action: extract", () => {
 
 			// Path traversal check
 			expect(sanitizeExtractionPath("../../evil.ts")).toBe("evil.ts");
-			expect(sanitizeExtractionPath("webpack:///./src/foo.ts")).toBe("src/foo.ts");
+			expect(sanitizeExtractionPath("webpack:///./src/foo.ts")).toBe(path.join("src", "foo.ts"));
 		} finally {
 			await removeWithRetries(tempDir);
 		}

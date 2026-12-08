@@ -16,12 +16,21 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 
 async function removeTestDir(dirPath: string): Promise<void> {
 	await fs.rm(dirPath, { recursive: true, force: true }).catch(() => {});
+}
+function resolveCCompiler(): string | null {
+	return Bun.which("clang") ?? Bun.which("gcc") ?? null;
+}
+
+function compileNativeTarget(compiler: string, sourcePath: string, outputPath: string, cwd: string): Promise<number> {
+	const exportFlag = process.platform === "win32" ? "-Wl,--export-all-symbols" : "-Wl,-export_dynamic";
+	const proc = Bun.spawn([compiler, exportFlag, "-o", outputPath, sourcePath], { cwd });
+	return proc.exited;
 }
 
 describe("FridaLiveClient subprocess IPC lifecycle", () => {
@@ -126,7 +135,7 @@ describe("FridaSessionTool persistent live sessions", () => {
 		}
 
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "frida-sess-live-e2e-"));
-		const targetBin = path.join(tempDir, "live_target");
+		const targetBin = path.join(tempDir, process.platform === "win32" ? "live_target.exe" : "live_target");
 
 		const sourceCode = `
 #include <stdio.h>
@@ -149,10 +158,12 @@ int main() {
 `;
 		await fs.writeFile(path.join(tempDir, "target.c"), sourceCode);
 
-		const compile = Bun.spawn(["clang", "-Wl,-export_dynamic", "-o", targetBin, path.join(tempDir, "target.c")], {
-			cwd: tempDir,
-		});
-		const compileCode = await compile.exited;
+		const compiler = resolveCCompiler();
+		if (!compiler) {
+			await removeTestDir(tempDir);
+			return;
+		}
+		const compileCode = await compileNativeTarget(compiler, path.join(tempDir, "target.c"), targetBin, tempDir);
 		if (compileCode !== 0) {
 			await removeTestDir(tempDir);
 			return;
@@ -283,7 +294,10 @@ rpc.exports = {
 		}
 
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "frida-sess-smoke-e2e-"));
-		const targetBin = path.join(tempDir, "native_smoke_target");
+		const targetBin = path.join(
+			tempDir,
+			process.platform === "win32" ? "native_smoke_target.exe" : "native_smoke_target",
+		);
 
 		const sourceCode = `
 #include <stdio.h>
@@ -396,13 +410,15 @@ int main() {
 `;
 		await fs.writeFile(path.join(tempDir, "target.c"), sourceCode);
 
-		const compile = Bun.spawn(["clang", "-Wl,-export_dynamic", "-o", targetBin, path.join(tempDir, "target.c")], {
-			cwd: tempDir,
-		});
-		const compileCode = await compile.exited;
+		const compiler = resolveCCompiler();
+		if (!compiler) {
+			await removeTestDir(tempDir);
+			return;
+		}
+		const compileCode = await compileNativeTarget(compiler, path.join(tempDir, "target.c"), targetBin, tempDir);
 		if (compileCode !== 0) {
 			await removeTestDir(tempDir);
-			throw new Error(`Failed to compile native C target with clang (exit code ${compileCode})`);
+			throw new Error(`Failed to compile native C target with ${compiler} (exit code ${compileCode})`);
 		}
 
 		const targetChild = Bun.spawn([targetBin], {

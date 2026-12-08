@@ -1,6 +1,6 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import type { ReverseKnowledgeStore } from "../reverse-knowledge/store";
 import type { EvidenceStore } from "../evidence/store";
 import type { EvidenceRecord } from "../evidence/contracts";

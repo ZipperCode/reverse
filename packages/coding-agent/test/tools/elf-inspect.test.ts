@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { Settings } from "../../src/config/settings";
 import type { ToolSession } from "../../src/tools";
 import { ElfInspectTool } from "../../src/tools/elf-inspect";
@@ -14,7 +14,7 @@ function createTestSession(cwd: string, planModeEnabled = false): ToolSession {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		getPlanModeState: () => ({ enabled: planModeEnabled, planFilePath: "/tmp/PLAN.md" }),
 	};
 }

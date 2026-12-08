@@ -1,6 +1,6 @@
 {
   "name": "@reverse/coding-agent",
-  "version": "18.15.0",
+  "version": "19.4.0",
   "description": "Coding agent CLI with read, bash, edit, write tools and session management",
   "keywords": [
     "agent",
@@ -67,6 +67,10 @@
       "types": "./src/async/*.ts",
       "import": "./src/async/*.ts"
     },
+    "./autolearn/settings": {
+      "types": "./src/autolearn/settings.ts",
+      "import": "./src/autolearn/settings.ts"
+    },
     "./autoresearch": {
       "types": "./src/autoresearch/index.ts",
       "import": "./src/autoresearch/index.ts"
@@ -78,30 +82,6 @@
     "./autoresearch/tools/*": {
       "types": "./src/autoresearch/tools/*.ts",
       "import": "./src/autoresearch/tools/*.ts"
-    },
-    "./reverse-runtime-session": {
-      "types": "./src/reverse-runtime-session/index.ts",
-      "import": "./src/reverse-runtime-session/index.ts"
-    },
-    "./reverse-workspace": {
-      "types": "./src/reverse-workspace/index.ts",
-      "import": "./src/reverse-workspace/index.ts"
-    },
-    "./reverse-knowledge": {
-      "types": "./src/reverse-knowledge/index.ts",
-      "import": "./src/reverse-knowledge/index.ts"
-    },
-    "./reverse-knowledge/*": {
-      "types": "./src/reverse-knowledge/*.ts",
-      "import": "./src/reverse-knowledge/*.ts"
-    },
-    "./reverse-workflow": {
-      "types": "./src/reverse-workflow/index.ts",
-      "import": "./src/reverse-workflow/index.ts"
-    },
-    "./reverse-workflow/*": {
-      "types": "./src/reverse-workflow/*.ts",
-      "import": "./src/reverse-workflow/*.ts"
     },
     "./capability": {
       "types": "./src/capability/index.ts",
@@ -130,10 +110,6 @@
     "./commands/*": {
       "types": "./src/commands/*.ts",
       "import": "./src/commands/*.ts"
-    },
-    "./evidence": {
-      "types": "./src/evidence/index.ts",
-      "import": "./src/evidence/index.ts"
     },
     "./commit": {
       "types": "./src/commit/index.ts",
@@ -200,8 +176,8 @@
       "import": "./src/dap/*.ts"
     },
     "./debug": {
-      "types": "./src/debug/index.ts",
-      "import": "./src/debug/index.ts"
+      "types": "./src/debug/index.tsx",
+      "import": "./src/debug/index.tsx"
     },
     "./debug/*": {
       "types": "./src/debug/*.ts",
@@ -311,6 +287,30 @@
       "types": "./src/extensibility/plugins/marketplace/*.ts",
       "import": "./src/extensibility/plugins/marketplace/*.ts"
     },
+    "./disasm": {
+      "types": "./src/disasm/index.ts",
+      "import": "./src/disasm/index.ts"
+    },
+    "./disasm/*": {
+      "types": "./src/disasm/*.ts",
+      "import": "./src/disasm/*.ts"
+    },
+    "./ghidra": {
+      "types": "./src/ghidra/index.ts",
+      "import": "./src/ghidra/index.ts"
+    },
+    "./ghidra/*": {
+      "types": "./src/ghidra/*.ts",
+      "import": "./src/ghidra/*.ts"
+    },
+    "./binja": {
+      "types": "./src/binja/index.ts",
+      "import": "./src/binja/index.ts"
+    },
+    "./binja/*": {
+      "types": "./src/binja/*.ts",
+      "import": "./src/binja/*.ts"
+    },
     "./ida": {
       "types": "./src/ida/index.ts",
       "import": "./src/ida/index.ts"
@@ -383,13 +383,9 @@
       "types": "./src/mcp/*.ts",
       "import": "./src/mcp/*.ts"
     },
-    "./mcp/transports": {
-      "types": "./src/mcp/transports/index.ts",
-      "import": "./src/mcp/transports/index.ts"
-    },
-    "./mcp/transports/*": {
-      "types": "./src/mcp/transports/*.ts",
-      "import": "./src/mcp/transports/*.ts"
+    "./mcp/host/*": {
+      "types": "./src/mcp/host/*.ts",
+      "import": "./src/mcp/host/*.ts"
     },
     "./memories": {
       "types": "./src/memories/index.ts",
@@ -430,10 +426,6 @@
     "./modes/acp/*": {
       "types": "./src/modes/acp/*.ts",
       "import": "./src/modes/acp/*.ts"
-    },
-    "./modes/components": {
-      "types": "./src/modes/components/index.ts",
-      "import": "./src/modes/components/index.ts"
     },
     "./modes/components/*": {
       "types": "./src/modes/components/*.ts",
@@ -523,10 +515,6 @@
       "types": "./src/web/*.ts",
       "import": "./src/web/*.ts"
     },
-    "./web/scrapers": {
-      "types": "./src/web/scrapers/index.ts",
-      "import": "./src/web/scrapers/index.ts"
-    },
     "./web/scrapers/*": {
       "types": "./src/web/scrapers/*.ts",
       "import": "./src/web/scrapers/*.ts"
@@ -544,7 +532,35 @@
       "import": "./src/web/search/providers/*.ts"
     },
     "./prompts/*": "./src/prompts/*.md",
-    "./*.js": "./src/*.ts"
+    "./*.js": "./src/*.ts",
+    "./reverse-runtime-session": {
+      "types": "./src/reverse-runtime-session/index.ts",
+      "import": "./src/reverse-runtime-session/index.ts"
+    },
+    "./reverse-workspace": {
+      "types": "./src/reverse-workspace/index.ts",
+      "import": "./src/reverse-workspace/index.ts"
+    },
+    "./reverse-knowledge": {
+      "types": "./src/reverse-knowledge/index.ts",
+      "import": "./src/reverse-knowledge/index.ts"
+    },
+    "./reverse-knowledge/*": {
+      "types": "./src/reverse-knowledge/*.ts",
+      "import": "./src/reverse-knowledge/*.ts"
+    },
+    "./reverse-workflow": {
+      "types": "./src/reverse-workflow/index.ts",
+      "import": "./src/reverse-workflow/index.ts"
+    },
+    "./reverse-workflow/*": {
+      "types": "./src/reverse-workflow/*.ts",
+      "import": "./src/reverse-workflow/*.ts"
+    },
+    "./evidence": {
+      "types": "./src/evidence/index.ts",
+      "import": "./src/evidence/index.ts"
+    }
   },
   "scripts": {
     "build": "bun scripts/build-binary.ts",
@@ -555,27 +571,15 @@
     "fix": "oxlint --fix --fix-suggestions . && bun run fmt",
     "fmt": "oxfmt --no-error-on-unmatched-pattern 'src/**/*.{ts,tsx}' '{test,bench,examples,scripts}/**/*.ts' '*.ts' && bun run format-prompts",
     "format-prompts": "bun scripts/format-prompts.ts",
+    "gen:export-viewer": "bun --cwd=../collab-web run gen:export-viewer",
     "gen:bundle": "bun scripts/bundle-dist.ts",
     "gen:rpc": "bun scripts/gen-rpc/index.ts",
     "prepack": "bun run gen:export-viewer && bun run gen:bundle",
-    "bench:guard": "bun scripts/bench-guard.ts",
-    "gen:export-viewer": "bun --cwd=../collab-web run gen:export-viewer"
+    "bench:guard": "bun scripts/bench-guard.ts"
   },
   "dependencies": {
     "@babel/parser": "catalog:",
-    "@reverse/stats": "catalog:",
-    "@reverse/reversetype": "catalog:",
-    "@reverse/agent": "catalog:",
-    "@reverse/ai": "catalog:",
-    "@reverse/catalog": "catalog:",
-    "@reverse/mnemopi": "catalog:",
-    "@reverse/natives": "catalog:",
-    "@reverse/tui": "catalog:",
-    "@reverse/utils": "catalog:",
-    "@reverse/wire": "catalog:",
-    "@reverse/snapcompact": "catalog:",
     "@opentelemetry/api": "catalog:",
-    "@opentelemetry/api-logs": "catalog:",
     "@opentelemetry/context-async-hooks": "catalog:",
     "@opentelemetry/exporter-logs-otlp-proto": "catalog:",
     "@opentelemetry/exporter-metrics-otlp-proto": "catalog:",
@@ -583,17 +587,24 @@
     "@opentelemetry/resources": "catalog:",
     "@opentelemetry/sdk-logs": "catalog:",
     "@opentelemetry/sdk-metrics": "catalog:",
-    "@opentelemetry/sdk-trace-base": "catalog:",
-    "@opentelemetry/sdk-trace-node": "catalog:",
-    "axe-core": "4.13.0",
-    "puppeteer-core": "catalog:"
+    "@opentelemetry/sdk-trace": "catalog:",
+    "@reverse/agent": "catalog:",
+    "@reverse/ai": "catalog:",
+    "@reverse/catalog": "catalog:",
+    "@reverse/mnemopi": "catalog:",
+    "@reverse/natives": "catalog:",
+    "@reverse/reversetype": "catalog:",
+    "@reverse/snapcompact": "catalog:",
+    "@reverse/stats": "catalog:",
+    "@reverse/tui": "catalog:",
+    "@reverse/utils": "catalog:",
+    "@reverse/wire": "catalog:",
+    "axe-core": "4.14.1",
+    "puppeteer-core": "catalog:",
+    "yaml": "catalog:"
   },
   "devDependencies": {
     "@types/bun": "catalog:"
-  },
-  "optionalDependencies": {
-    "@huggingface/transformers": "catalog:",
-    "sherpa-onnx-node": "1.13.2"
   },
   "engines": {
     "bun": ">=1.4.4"

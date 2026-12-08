@@ -4,22 +4,17 @@ import { resolveAnthropicPrewarmTarget } from "@reverse/ai/providers/anthropic-h
 import { prewarmModelConnection, resetConnectionPrewarmForTesting } from "@reverse/ai/providers/connection-prewarm";
 import type { FetchImpl, Model } from "@reverse/ai/types";
 import { resetDispatchOriginsForTesting, transportFetch } from "@reverse/ai/utils/transport-fetch";
-import { buildModel } from "@reverse/catalog/build";
 import type { Api } from "@reverse/catalog/types";
 import { withEnv, withOfficialAnthropicEndpoint } from "./helpers";
+import { testModel } from "./helpers/uai7";
 
 function model<TApi extends Api>(provider: string, api: TApi, baseUrl: string): Model<TApi> {
-	return buildModel({
+	return testModel({
 		id: "test-model",
 		name: "Test Model",
 		api,
 		provider,
 		baseUrl,
-		reasoning: false,
-		input: ["text"],
-		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-		contextWindow: 200_000,
-		maxTokens: 8_192,
 	});
 }
 

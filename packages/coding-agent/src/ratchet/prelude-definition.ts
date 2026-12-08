@@ -1,10 +1,10 @@
 import { type } from "@reverse/reversetype";
 import type { AgentToolResult, ToolApprovalDecision } from "@reverse/agent";
 import type { ModelCost } from "@reverse/catalog/types";
-import type { ExtensionAskDialogResult } from "@reverse/tui/overlays/ask-dialog";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import type { ExtensionAskDialogResult } from "../modes/view-model/overlays/ask-dialog";
+import { ToolError } from "../tools/tool-errors";
 import { untilAborted } from "@reverse/utils";
-import type { EvalPreludeContext, EvalPreludeDefinition } from "../eval/preludes";
+import type { EvalPreludeContext, HostEvalPreludeDefinition } from "../eval/preludes";
 import { cfgRatchetEnabled } from "../tools/settings";
 import ratchetDocumentation from "../prompts/tools/ratchet.md" with { type: "text" };
 import type { ToolSession } from "../tools";
@@ -276,7 +276,7 @@ async function invokeRatchet(
 }
 
 /** Create the ratchet eval prelude; `/ratchet` enables it for the session via `ratchet.enabled`. */
-export function createRatchetPrelude(session: ToolSession): EvalPreludeDefinition {
+export function createRatchetPrelude(session: ToolSession): HostEvalPreludeDefinition {
 	const lookup = catalogPriceLookup(session);
 	return {
 		name: "ratchet",

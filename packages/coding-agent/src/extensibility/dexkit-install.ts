@@ -21,7 +21,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { $which, getAgentDir, WhichCachePolicy, type WhichOptions } from "@reverse/utils";
-import { extractArchive } from "@reverse/utils/ar";
+import type * as Archive from "@reverse/utils/ar";
 import { runSubprocess } from "./triton-source-install";
 import type { SkillRequirementWhich } from "./skill-requirements";
 import type { SkillToolPlatform } from "./skill-tool-catalog";
@@ -821,6 +821,7 @@ export async function installDexKit(options: DexKitInstallOptions = {}): Promise
 			});
 
 			await fs.promises.mkdir(tempExtractDir, { recursive: true });
+			const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 			await extractArchive({ bytes: aarBytes, format: "zip" }, tempExtractDir);
 
 			const extractedClassesJar = path.join(tempExtractDir, "classes.jar");

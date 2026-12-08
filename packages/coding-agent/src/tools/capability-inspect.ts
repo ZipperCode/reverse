@@ -18,7 +18,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { getAgentDir, isRecord, prompt } from "@reverse/utils";
 import { filterEnv } from "../eval/py/runtime";
 import { redactEvidenceText, type EvidenceAssuranceLevel } from "../evidence/contracts";

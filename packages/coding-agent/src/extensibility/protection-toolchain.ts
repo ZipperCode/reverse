@@ -28,7 +28,7 @@ import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import * as path from "node:path";
 import { $which, getAgentDir, WhichCachePolicy } from "@reverse/utils";
-import { extractArchive } from "@reverse/utils/ar";
+import type * as Archive from "@reverse/utils/ar";
 import type { SkillRequirementWhich } from "./skill-requirements";
 import type { SkillToolPlatform } from "./skill-tool-catalog";
 import { runSubprocess } from "./triton-source-install";
@@ -790,36 +790,36 @@ export function resolveJadxStringDecrypt(options: ProtectionToolResolveOptions =
 			}
 		} catch {}
 	}
-	const java11Ok = isJava11OrHigherAvailable(options);
-	const jadxInfo = isCompatibleJadxAvailable(options);
-	let pluginActive = false;
+	if (isInstalled && candidateJar) {
+		const java11Ok = isJava11OrHigherAvailable(options);
+		const jadxInfo = isCompatibleJadxAvailable(options);
+		let pluginActive = false;
 
-	if (jadxInfo.compatible && jadxInfo.jadxBin) {
-		try {
-			const listRes = child_process.spawnSync(jadxInfo.jadxBin, ["plugins", "--list-all"], {
-				timeout: 3000,
-				windowsHide: true,
-				encoding: "utf8",
-				env: {
-					...(options.env ?? process.env),
-					JADX_CONFIG_DIR: path.join(agentDir, "tools", "jadx-config"),
-				},
-			});
-			if (listRes.status === 0 && !listRes.error) {
-				const stdout = listRes.stdout || "";
-				const lines = stdout.split("\n");
-				for (const line of lines) {
-					if (line.includes("string-decrypt") && !line.includes("(disabled)") && !line.includes("[disabled]")) {
-						pluginActive = true;
-						break;
+		if (jadxInfo.compatible && jadxInfo.jadxBin) {
+			try {
+				const listRes = child_process.spawnSync(jadxInfo.jadxBin, ["plugins", "--list-all"], {
+					timeout: 3000,
+					windowsHide: true,
+					encoding: "utf8",
+					env: {
+						...(options.env ?? process.env),
+						JADX_CONFIG_DIR: path.join(agentDir, "tools", "jadx-config"),
+					},
+				});
+				if (listRes.status === 0 && !listRes.error) {
+					const stdout = listRes.stdout || "";
+					const lines = stdout.split("\n");
+					for (const line of lines) {
+						if (line.includes("string-decrypt") && !line.includes("(disabled)") && !line.includes("[disabled]")) {
+							pluginActive = true;
+							break;
+						}
 					}
 				}
-			}
-		} catch {}
-	}
+			} catch {}
+		}
 
-	const canStart = isInstalled && java11Ok && Boolean(jadxInfo.jadxBin) && jadxInfo.compatible && pluginActive;
-	if (isInstalled && candidateJar) {
+		const canStart = isInstalled && java11Ok && Boolean(jadxInfo.jadxBin) && jadxInfo.compatible && pluginActive;
 		return {
 			id: "jadx-string-decrypt",
 			kind: "java-jar",
@@ -1809,6 +1809,7 @@ export async function installProtectionTool(
 					throw new Error(`Failed to fetch FART archive: HTTP ${resp.status}`);
 				}
 				const archiveBytes = Buffer.from(await resp.arrayBuffer());
+				const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 				await extractArchive({ bytes: archiveBytes, format: "tar.gz" }, installDir);
 
 				return {

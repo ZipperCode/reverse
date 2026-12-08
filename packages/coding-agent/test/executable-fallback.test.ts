@@ -1,7 +1,13 @@
+import * as fs from "node:fs";
 import * as path from "node:path";
 import * as utils from "@reverse/utils";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { resolveCliEntryCmd, resolveExecutablePath, resolveWorkerSpawnCmd } from "../src/subprocess/worker-client";
+import {
+	resolveCliEntryCmd,
+	resolveExecutablePath,
+	resolveRestartCmd,
+	resolveWorkerSpawnCmd,
+} from "../src/subprocess/worker-client";
 
 describe("executable fallback on unlinked binary", () => {
 	const originalExecPathDesc = Object.getOwnPropertyDescriptor(process, "execPath");
@@ -26,162 +32,91 @@ describe("executable fallback on unlinked binary", () => {
 		});
 	}
 
-	it("launches the healthy compiled binary without invoking fallback lookups", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		vi.spyOn(utils, "isExecutable").mockReturnValue(true);
-		const whichSpy = vi.spyOn(utils, "$which");
+	const root = process.platform === "win32" ? "C:" : "";
+	const running = `${root}/opt/Cellar/reverse/18.1.8/bin/reverse`;
+	const launcher = `${root}/opt/bin/reverse`;
+	const fromPath = `${root}/usr/local/bin/reverse`;
+	const custom = `${root}/usr/local/bin/my-reverse`;
 
-		expect(resolveCliEntryCmd()).toEqual([process.execPath]);
-		expect(resolveWorkerSpawnCmd("__reverse_worker_test")).toEqual({
-			cmd: [process.execPath, "__reverse_worker_test"],
-		});
-		expect(whichSpy).not.toHaveBeenCalled();
+	function stubLaunch(argv0: string, executable: string[], commands: Record<string, string> = {}, compiled = true) {
+		setProcessProp("execPath", running);
+		setProcessProp("argv0", argv0);
+		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(compiled);
+		vi.spyOn(utils, "isExecutable").mockImplementation(file => executable.includes(file));
+		return vi.spyOn(utils, "$which").mockImplementation(name => commands[name] ?? null);
+	}
+
+	it.each<[string, string, string[], Record<string, string>, string]>([
+		["healthy binary", "reverse", [running], {}, running],
+		["absolute launcher", launcher, [launcher, fromPath], { reverse: fromPath }, launcher],
+		["non-executable launcher", launcher, [fromPath], { reverse: fromPath }, fromPath],
+		["generic PATH fallback", "reverse", [fromPath], { reverse: fromPath }, fromPath],
+		["custom launch name", "my-reverse", [custom], { "my-reverse": custom }, custom],
+		["no fallback candidate", "reverse", [], {}, running],
+	])("selects the entry point and worker binary for %s", (_case, argv0, executable, commands, expected) => {
+		const which = stubLaunch(argv0, executable, commands);
+		expect(resolveCliEntryCmd()).toEqual([expected]);
+		expect(resolveWorkerSpawnCmd("__reverse_worker_test")).toEqual({ cmd: [expected, "__reverse_worker_test"] });
+		if (executable.includes(running)) expect(which).not.toHaveBeenCalled();
 	});
 
-	it("prefers original absolute launcher path over generic PATH match when executable", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		// The launcher must be fully qualified on the host platform: on Windows a rooted path
-		// without a drive letter is drive-relative and intentionally not trusted.
-		const root = process.platform === "win32" ? "C:" : "";
-		const missingPath = `${root}/opt/homebrew/Cellar/reverse/18.1.8/bin/reverse`;
-		const originalLauncher = `${root}/opt/homebrew/bin/reverse`;
-		const otherReverseInPath = `${root}/usr/local/bin/reverse`;
-
-		setProcessProp("execPath", missingPath);
-		setProcessProp("argv0", originalLauncher);
-
-		vi.spyOn(utils, "$which").mockImplementation((cmd: string) => {
-			if (cmd === "reverse") return otherReverseInPath;
-			return null;
-		});
-		vi.spyOn(utils, "isExecutable").mockImplementation((p: string) => {
-			return p === originalLauncher || p === otherReverseInPath;
-		});
-
-		expect(resolveCliEntryCmd()).toEqual([originalLauncher]);
-		expect(resolveWorkerSpawnCmd("__reverse_worker_test")).toEqual({
-			cmd: [originalLauncher, "__reverse_worker_test"],
-		});
+	it("does not resolve a relative argv0 against the current directory", () => {
+		stubLaunch("./reverse", [path.resolve("./reverse")]);
+		expect(resolveExecutablePath()).toBe(running);
 	});
 
-	it("falls back to PATH when original absolute launcher exists but is not executable", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		const missingPath = "/opt/homebrew/Cellar/reverse/18.1.8/bin/reverse";
-		const originalLauncher = "/opt/homebrew/bin/reverse";
-		const otherReverseInPath = "/usr/local/bin/reverse";
-
-		setProcessProp("execPath", missingPath);
-		setProcessProp("argv0", originalLauncher);
-
-		vi.spyOn(utils, "$which").mockImplementation((cmd: string) => {
-			if (cmd === "reverse") return otherReverseInPath;
-			return null;
-		});
-		vi.spyOn(utils, "isExecutable").mockImplementation((p: string) => {
-			// Launcher is not executable (e.g. root-owned, mode 0644, or directory)
-			return p === otherReverseInPath;
-		});
-
-		expect(resolveCliEntryCmd()).toEqual([otherReverseInPath]);
-		expect(resolveWorkerSpawnCmd("__reverse_worker_test")).toEqual({
-			cmd: [otherReverseInPath, "__reverse_worker_test"],
-		});
+	it("does not look up a Windows drive-relative argv0 as a bare command", () => {
+		const which = stubLaunch("C:reverse", []);
+		expect(resolveExecutablePath()).toBe(running);
+		expect(which.mock.calls.map(([name]) => name)).toEqual(["reverse"]);
 	});
 
-	it("does not resolve relative argv0 against the working tree", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		const missingPath = "/opt/homebrew/Cellar/reverse/18.1.8/bin/reverse";
-		setProcessProp("execPath", missingPath);
-		setProcessProp("argv0", "./reverse");
-
-		const cwdRogueBinary = path.resolve("./reverse");
-		vi.spyOn(utils, "$which").mockReturnValue(null);
-		vi.spyOn(utils, "isExecutable").mockImplementation((p: string) => {
-			return p === cwdRogueBinary;
-		});
-
-		// Relative argv0 must never resolve against cwd; falls back to missingPath gracefully
-		expect(resolveExecutablePath()).toBe(missingPath);
+	it("does not perform fallback lookup for a noncompiled process", () => {
+		const which = stubLaunch("reverse", [], { reverse: fromPath }, false);
+		expect(resolveExecutablePath()).toBe(running);
+		expect(which).not.toHaveBeenCalled();
 	});
 
-	it("does not treat Windows drive-relative paths (e.g. C:reverse) as bare commands", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		const missingPath = "C:\\Tools\\reverse.exe";
-		setProcessProp("execPath", missingPath);
-		setProcessProp("argv0", "C:reverse");
+	it.skipIf(process.platform !== "linux")(
+		"spawns a sameBuild worker from the running build, not the one renamed over the binary",
+		() => {
+			using dir = utils.TempDir.createSync("@reverse-worker-running-build-");
+			const reverse = path.join(dir.path(), "reverse");
+			const upgrade = path.join(dir.path(), "reverse.new");
+			// A private copy of this runtime stands in for the running compiled reverse.
+			fs.copyFileSync(process.execPath, reverse);
+			fs.writeFileSync(upgrade, "#!/bin/sh\necho installed build\n", { mode: 0o755 });
+			const probe = `import { resolveWorkerSpawnCmd } from ${JSON.stringify(path.join(import.meta.dir, "../src/subprocess/worker-client"))};
+const [intact] = resolveWorkerSpawnCmd("__reverse_worker_probe", { sameBuild: true }).cmd;
+console.log("intact:" + (intact === process.execPath));
+require("node:fs").renameSync(${JSON.stringify(upgrade)}, ${JSON.stringify(reverse)});
+const [exe] = resolveWorkerSpawnCmd("__reverse_worker_probe", { sameBuild: true }).cmd;
+process.stdout.write(Bun.spawnSync([exe, "-e", "console.log('running build')"]).stdout);`;
+			const result = Bun.spawnSync([reverse, "-e", probe], { env: { ...Bun.env, REVERSE_COMPILED: "1" } });
+			expect(result.stdout.toString().trim().split("\n")).toEqual(["intact:true", "running build"]);
+		},
+		30_000,
+	);
 
-		let whichCalledWith: string | undefined;
-		vi.spyOn(utils, "$which").mockImplementation((cmd: string) => {
-			whichCalledWith = cmd;
-			return null;
-		});
-		vi.spyOn(utils, "isExecutable").mockReturnValue(false);
+	it.skipIf(process.platform === "win32")(
+		"restarts through the upgraded launcher when the old keg is still installed",
+		() => {
+			stubLaunch("reverse", [running, launcher], { reverse: launcher });
+			expect(resolveRestartCmd()).toEqual([launcher]);
+			expect(resolveCliEntryCmd()).toEqual([running]);
+			expect(resolveWorkerSpawnCmd("__reverse_worker_test")).toEqual({ cmd: [running, "__reverse_worker_test"] });
+		},
+	);
 
-		resolveExecutablePath();
-
-		// Should not pass "C:reverse" to which as a bare name; only "reverse" generic fallback is queried
-		expect(whichCalledWith).toBe("reverse");
+	it("restarts a build started by path as itself, not as another reverse on PATH", () => {
+		stubLaunch(running, [running, launcher], { reverse: launcher });
+		expect(resolveRestartCmd()).toEqual([running]);
 	});
 
-	it("falls back to $which('reverse') when original execPath was unlinked and argv0 has no path", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		const missingPath = "/opt/homebrew/Cellar/reverse/18.1.8/bin/reverse";
-		setProcessProp("execPath", missingPath);
-		setProcessProp("argv0", "reverse");
-
-		const mockUpgradedPath = "/opt/homebrew/bin/reverse";
-		vi.spyOn(utils, "$which").mockImplementation((cmd: string) => {
-			if (cmd === "reverse") return mockUpgradedPath;
-			return null;
-		});
-		vi.spyOn(utils, "isExecutable").mockImplementation((p: string) => {
-			return p === mockUpgradedPath;
-		});
-
-		expect(resolveCliEntryCmd()).toEqual([mockUpgradedPath]);
-		expect(resolveWorkerSpawnCmd("__reverse_worker_test")).toEqual({
-			cmd: [mockUpgradedPath, "__reverse_worker_test"],
-		});
-	});
-
-	it("falls back to process.argv0 when $which('reverse') is unavailable", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		const missingPath = "/custom/install/bin/reverse";
-		setProcessProp("execPath", missingPath);
-		setProcessProp("argv0", "my-reverse");
-
-		const mockCustomPath = "/usr/local/bin/my-reverse";
-		vi.spyOn(utils, "$which").mockImplementation((cmd: string) => {
-			if (cmd === "my-reverse") return mockCustomPath;
-			return null;
-		});
-		vi.spyOn(utils, "isExecutable").mockImplementation((p: string) => {
-			return p === mockCustomPath;
-		});
-
-		expect(resolveExecutablePath()).toBe(mockCustomPath);
-	});
-
-	it("does not perform fallback lookup when isCompiledBinary is false", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(false);
-		const missingPath = "/opt/homebrew/Cellar/reverse/18.1.8/bin/reverse";
-		setProcessProp("execPath", missingPath);
-
-		const whichSpy = vi.spyOn(utils, "$which");
-		vi.spyOn(utils, "isExecutable").mockReturnValue(false);
-
-		const resolved = resolveExecutablePath();
-		expect(whichSpy).not.toHaveBeenCalled();
-		expect(resolved).toBe(missingPath);
-	});
-
-	it("returns original execPath gracefully if no fallback candidate exists", () => {
-		vi.spyOn(utils, "isCompiledBinary").mockReturnValue(true);
-		const missingPath = "/nonexistent/reverse";
-		setProcessProp("execPath", missingPath);
-		vi.spyOn(utils, "$which").mockReturnValue(null);
-		vi.spyOn(utils, "isExecutable").mockReturnValue(false);
-
-		expect(resolveExecutablePath()).toBe(missingPath);
+	// cmd.exe runs `reverse` from the current directory before PATH and passes argv0 as typed, so on
+	// Windows a bare argv0 cannot say which copy is running.
+	it.skipIf(process.platform !== "win32")("restarts a bare-named Windows launch as itself", () => {
+		stubLaunch("reverse", [running, launcher], { reverse: launcher });
+		expect(resolveRestartCmd()).toEqual([running]);
 	});
 });

@@ -171,4 +171,27 @@ export const memorySettingsZhCN: Record<string, SettingTranslation> = {
 		description:
 			"会话开始时，创建记忆库中尚不存在的内置心智模型（project-conventions、project-decisions、user-preferences）。",
 	},
+	"hindsight.globalScope": {
+		label: "Hindsight 全局作用域",
+		description:
+			"允许 retain 和 learn 使用 scope: global，存储不带项目标签的记忆以便所有项目召回。需要全局或按项目标记的作用域配置",
+	},
+	"mnemopi.embeddingInputType": {
+		label: "Mnemopi 向量输入类型",
+		description:
+			"在向量嵌入 API 请求中发送 input_type（召回时为 query，存储记忆时为 passage）；NVIDIA NIM 非对称嵌入模型需要此字段",
+	},
+	"mnemopi.embeddingQueryPrefix": {
+		label: "Mnemopi 向量查询前缀",
+		description: "为支持指令前缀的嵌入模型（Qwen3-Embedding、E5）在召回查询前拼接的前缀文本；存储记忆保持原样嵌入",
+	},
+	"mnemopi.recallRelevance": {
+		label: "Mnemopi 召回相关性过滤",
+		description: "在注入自动召回的记忆前，询问 judge 模型角色该记忆是否与当前任务相关",
+		options: {
+			auto: { label: "自动", description: "仅当存在原生评判后端时过滤；否则注入全部召回记忆" },
+			on: { label: "开启", description: "使用 judge 角色解析出的任意模型过滤；端侧模型可能仅能及时评估部分记忆" },
+			off: { label: "关闭", description: "从不过滤；注入全部召回记忆" },
+		},
+	},
 };

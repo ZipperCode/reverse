@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "bun:test";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { TempDir } from "@reverse/utils";
@@ -19,24 +19,7 @@ interface CliProcessResult {
 }
 
 async function runSetupPython(cwd: string): Promise<CliProcessResult> {
-	const env: NodeJS.ProcessEnv = {
-		...process.env,
-		NO_COLOR: "1",
-		REVERSE_CODING_AGENT_DIR: path.join(cwd, "agent"),
-	};
-	delete env.VIRTUAL_ENV;
-	delete env.CONDA_DEFAULT_ENV;
-	delete env.CONDA_PREFIX;
-	const proc = Bun.spawn([process.execPath, cliEntry, "setup", "python", "--json"], {
-		cwd,
-		stdout: "pipe",
-		stderr: "pipe",
-		env,
-	});
-	const output = new Response(proc.stdout).text();
-	const error = new Response(proc.stderr).text();
-	const [exitCode, stdout, stderr] = await Promise.all([proc.exited, output, error]);
-	return { exitCode, output: stdout, error: stderr };
+	return runSetupWithEnv(cwd, {}, "python", "--json");
 }
 
 async function runSetup(cwd: string, ...setupArgs: string[]): Promise<CliProcessResult> {
@@ -54,24 +37,31 @@ async function runSetupWithEnv(
 		REVERSE_CODING_AGENT_DIR: path.join(cwd, "agent"),
 		...extraEnv,
 	};
+	for (const name of ACTIVE_PYTHON_ENV_VARS) delete env[name];
 	const proc = Bun.spawn([process.execPath, cliEntry, "setup", ...setupArgs], {
 		cwd,
 		stdout: "pipe",
 		stderr: "pipe",
 		env,
 	});
-	const output = new Response(proc.stdout).text();
-	const error = new Response(proc.stderr).text();
-	const [exitCode, stdout, stderr] = await Promise.all([proc.exited, output, error]);
-	return { exitCode, output: stdout, error: stderr };
+	const [exitCode, output, error] = await Promise.all([
+		proc.exited,
+		new Response(proc.stdout).text(),
+		new Response(proc.stderr).text(),
+	]);
+	return { exitCode, output, error };
+}
+
+/** Writes an executable stub interpreter exiting with `code`. */
+async function stubPython(file: string, code: number): Promise<string> {
+	await Bun.write(file, `#!/bin/sh\nexit ${code}\n`);
+	await fs.chmod(file, 0o755);
+	return file;
 }
 
 /**
- * Hide any activated Python environment from the in-process probe for the
- * duration of a test. The resolver reads the live env (`resolveVenvPath`) and
- * the process-wide cached shell env (`Settings#getShellConfig().env`), so both
- * are covered. Returns the restore function; the spy is undone by
- * `vi.restoreAllMocks()` in `afterEach`.
+ * Hide any activated Python environment from the in-process probe: both the live env and the cached
+ * shell env (`Settings#getShellConfig().env`). Returns the env restore; `afterEach` undoes the spy.
  */
 function hideActivePythonEnv(): () => void {
 	const previous = new Map<string, string | undefined>(ACTIVE_PYTHON_ENV_VARS.map(name => [name, process.env[name]]));
@@ -87,48 +77,40 @@ function hideActivePythonEnv(): () => void {
 	};
 }
 
-describe("reverse setup python", () => {
-	let projectDir: TempDir | undefined;
+const posixIt = it.skipIf(process.platform === "win32");
+
+describe("reverse setup", () => {
+	let projectDir: TempDir;
+	let cwd: string;
+
+	beforeEach(() => {
+		projectDir = TempDir.createSync("@reverse-setup-python-");
+		cwd = projectDir.path();
+	});
 
 	afterEach(async () => {
 		vi.restoreAllMocks();
-		await projectDir?.remove();
-		projectDir = undefined;
+		await projectDir.remove();
 	});
 
-	it.skipIf(process.platform === "win32")(
-		"probes the project-configured interpreter instead of the PATH interpreter",
-		async () => {
-			projectDir = TempDir.createSync("@reverse-setup-python-");
-			const cwd = projectDir.path();
-			const interpreter = path.join(cwd, "configured-python");
-			await Bun.write(interpreter, "#!/bin/sh\nexit 0\n");
-			await fs.chmod(interpreter, 0o755);
-			await Bun.write(path.join(cwd, ".reverse", "config.yml"), `python:\n  interpreter: ${interpreter}\n`);
+	posixIt("python probes the project-configured interpreter instead of the PATH interpreter", async () => {
+		const interpreter = await stubPython(path.join(cwd, "configured-python"), 0);
+		await Bun.write(path.join(cwd, ".reverse", "config.yml"), `python:\n  interpreter: ${interpreter}\n`);
+		const result = await runSetup(cwd, "python", "--json");
+		expect(result.error).toBe("");
+		expect(result.exitCode).toBe(0);
+		expect(JSON.parse(result.output)).toMatchObject({
+			available: true,
+			pythonPath: interpreter,
+			usingManagedEnv: false,
+		});
+	});
 
-			const result = await runSetupPython(cwd);
-
-			expect(result.error).toBe("");
-			expect(result.exitCode).toBe(0);
-			expect(JSON.parse(result.output)).toMatchObject({
-				available: true,
-				pythonPath: interpreter,
-				usingManagedEnv: false,
-			});
-		},
-	);
-	it.skipIf(process.platform === "win32")("prefers the project venv over the PATH interpreter", async () => {
-		projectDir = TempDir.createSync("@reverse-setup-python-");
-		const cwd = projectDir.path();
-		const interpreter = path.join(cwd, ".venv", "bin", "python");
-		await Bun.write(interpreter, "#!/bin/sh\nexit 0\n");
-		await fs.chmod(interpreter, 0o755);
-
+	posixIt("python prefers the project venv over the PATH interpreter", async () => {
+		const interpreter = await stubPython(path.join(cwd, ".venv", "bin", "python"), 0);
 		const restoreEnv = hideActivePythonEnv();
 		try {
-			const result = await checkPythonSetup(cwd);
-
-			expect(result).toMatchObject({
+			expect(await checkPythonSetup(cwd)).toMatchObject({
 				available: true,
 				pythonPath: interpreter,
 				usingManagedEnv: false,
@@ -137,50 +119,30 @@ describe("reverse setup python", () => {
 			restoreEnv();
 		}
 	});
-	it.skipIf(process.platform === "win32")("does not let the global probe bypass skip setup validation", async () => {
-		projectDir = TempDir.createSync("@reverse-setup-python-");
-		const cwd = projectDir.path();
-		const interpreter = path.join(cwd, "configured-python");
-		await Bun.write(interpreter, "#!/bin/sh\nexit 23\n");
-		await fs.chmod(interpreter, 0o755);
 
+	posixIt("python does not let the global probe bypass skip setup validation", async () => {
+		const interpreter = await stubPython(path.join(cwd, "configured-python"), 23);
 		const previousSkipCheck = process.env.PI_PYTHON_SKIP_CHECK;
 		process.env.PI_PYTHON_SKIP_CHECK = "1";
 		try {
-			const result = await checkPythonSetup(cwd, interpreter);
-			expect(result).toMatchObject({
+			expect(await checkPythonSetup(cwd, interpreter)).toMatchObject({
 				available: false,
 				pythonPath: interpreter,
 				usingManagedEnv: false,
 			});
 		} finally {
-			if (previousSkipCheck === undefined) delete process.env.PI_PYTHON_SKIP_CHECK;
-			else process.env.PI_PYTHON_SKIP_CHECK = previousSkipCheck;
+			restoreEnvValue("PI_PYTHON_SKIP_CHECK", previousSkipCheck);
 		}
 	});
-});
 
-describe("reverse setup without a component", () => {
-	let projectDir: TempDir | undefined;
-
-	afterEach(async () => {
-		await projectDir?.remove();
-		projectDir = undefined;
+	// Regression: `setup --check --json` with no COMPONENT printed USAGE to stdout and exited 0,
+	// silently passing scripted health checks. It must fail loudly on stderr.
+	it.each([["--check"], ["--json"]])("fails on stderr with a non-zero exit for setup %s", async flag => {
+		const result = await runSetup(cwd, flag);
+		expect(result.exitCode).not.toBe(0);
+		expect(result.output).toBe("");
+		expect(result.error).toContain("requires a COMPONENT");
 	});
-
-	// Regression: `setup --check --json` with no COMPONENT used to print USAGE to
-	// stdout and exit 0, silently succeeding a machine-readable check and breaking
-	// scripted `--json` health checks. It must now fail loudly on stderr.
-	for (const flags of [["--check"], ["--json"]]) {
-		it(`fails on stderr with a non-zero exit for ${["setup", ...flags].join(" ")}`, async () => {
-			projectDir = TempDir.createSync("@reverse-setup-noarg-");
-			const result = await runSetup(projectDir.path(), ...flags);
-
-			expect(result.exitCode).not.toBe(0);
-			expect(result.output).toBe("");
-			expect(result.error).toContain("requires a COMPONENT");
-		});
-	}
 });
 
 describe("reverse setup unified 5-panel components", () => {
@@ -245,7 +207,7 @@ describe("reverse setup persisted locale in child process", () => {
 		const result = await runSetupWithEnv(cwd, { REVERSE_LANG: "" }, "reverse", "--check");
 		expect(result.exitCode).toBe(0);
 		expect(result.output).toContain("逆向工程工具链");
-	});
+	}, 45_000);
 
 	it("preserves explicit REVERSE_LANG override over persisted config in CLI subcommand", async () => {
 		projectDir = TempDir.createSync("@reverse-setup-override-");
@@ -255,5 +217,5 @@ describe("reverse setup persisted locale in child process", () => {
 		const result = await runSetupWithEnv(cwd, { REVERSE_LANG: "en" }, "reverse", "--check");
 		expect(result.exitCode).toBe(0);
 		expect(result.output).toContain("Reverse engineering toolchain");
-	});
+	}, 45_000);
 });

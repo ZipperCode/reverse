@@ -5,7 +5,7 @@ import * as path from "node:path";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { EvidenceStore } from "@reverse/coding-agent/evidence";
 import { ReverseWorkflowStore } from "@reverse/coding-agent/reverse-workflow";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import {
 	ANALYSIS_RUN_SUBDIRS,
 	DEFAULT_WORKSPACE_DIR,
@@ -23,7 +23,11 @@ import {
 	type ReverseWorkspaceDetails,
 	type ToolSession,
 } from "@reverse/coding-agent/tools";
-import { dispatchXdevTool, resolveXdevTool, type XdevState } from "@reverse/coding-agent/tools/xdev";
+import {
+	dispatchToolCommand,
+	resolveToolCommand,
+	type ToolCommandState,
+} from "@reverse/coding-agent/tools/tool-commands";
 import { removeWithRetries } from "@reverse/utils";
 
 function createTestSession(cwd: string): ToolSession {
@@ -32,7 +36,7 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({}),
 	};
 }
 
@@ -42,7 +46,6 @@ async function createTargetFixture(dir: string, name = "sample.elf"): Promise<st
 	await fs.writeFile(filePath, buf);
 	return filePath;
 }
-
 
 describe("Reverse Investigation Active Experiment Runs (Step 1)", () => {
 	it("assigns write approval tier to begin/record and read tier to recall", () => {
@@ -459,12 +462,22 @@ describe("Reverse Investigation Active Experiment Runs (Step 1)", () => {
 				{
 					label: "output_paths 追加冲突",
 					field: "output_paths",
-					params: { exit_code: 0, summary: "Run A completed", script_paths: [scriptA], output_paths: [outA, extraOut] },
+					params: {
+						exit_code: 0,
+						summary: "Run A completed",
+						script_paths: [scriptA],
+						output_paths: [outA, extraOut],
+					},
 				},
 				{
 					label: "script_paths 变更冲突",
 					field: "script_paths",
-					params: { exit_code: 0, summary: "Run A completed", script_paths: [scriptA, extraScript], output_paths: [outA] },
+					params: {
+						exit_code: 0,
+						summary: "Run A completed",
+						script_paths: [scriptA, extraScript],
+						output_paths: [outA],
+					},
 				},
 				{
 					label: "evidence_ids 追加冲突",
@@ -616,19 +629,19 @@ describe("Reverse Investigation Active Experiment Runs (Step 1)", () => {
 			const run1BytesAfterDirect = await fs.readFile(run1JsonPath);
 			expect(run1BytesAfterDirect).toEqual(run1BytesBefore);
 
-			// 5. 真实 dispatchXdevTool (write xd://reverse_workspace) 路径覆盖：
-			// 验证 xdev 框架透传 details.recovery，调用方可看到 reason/status/nextSteps
-			const xdevState: XdevState = {
+			// 5. 真实 dispatchToolCommand 路径覆盖：
+			// 验证 tool-commands 框架透传 details.recovery，调用方可看到 reason/status/nextSteps
+			const toolCommands: ToolCommandState = {
 				tools: new Map([[workspaceTool.name, workspaceTool]]),
 				mountedNames: new Set([workspaceTool.name]),
 				builtInNames: new Set([workspaceTool.name]),
 				isActive: () => false,
-				resolve: name => resolveXdevTool(xdevState, name),
+				resolve: name => resolveToolCommand(toolCommands, name),
 			};
-			const xdDispatch = await dispatchXdevTool(
-				xdevState,
+			const cmdDispatch = await dispatchToolCommand(
+				toolCommands,
 				"reverse_workspace",
-				JSON.stringify({
+				{
 					action: "record",
 					workflow_id: workflowId,
 					run_id: run1Id,
@@ -636,23 +649,23 @@ describe("Reverse Investigation Active Experiment Runs (Step 1)", () => {
 					summary: "Run 1 successfully finished",
 					script_paths: [script1],
 					output_paths: [out1, extraOut],
-				}),
-				"call-xd-record-conflict",
+				},
+				"call-cmd-record-conflict",
 			);
-			expect(xdDispatch.result.isError).toBe(true);
-			const xdInner = xdDispatch.xdev.inner as ReverseWorkspaceDetails | undefined;
-			expect(xdInner?.recovery).toBeDefined();
-			expect(xdInner?.recovery?.reason).toBe("finalized_run_conflict");
-			expect(xdInner?.recovery?.status).toBe("succeeded");
-			expect(xdInner?.recovery?.runId).toBe(run1Id);
-			expect(xdInner?.recovery?.workflowId).toBe(workflowId);
-			expect(xdInner?.recovery?.conflictField).toBe("output_paths");
-			expect(xdInner?.recovery?.nextSteps.read.length).toBeGreaterThan(0);
-			expect(xdInner?.recovery?.nextSteps.write.length).toBeGreaterThan(0);
+			expect(cmdDispatch.result.isError).toBe(true);
+			const cmdInner = cmdDispatch.dispatch.inner as ReverseWorkspaceDetails | undefined;
+			expect(cmdInner?.recovery).toBeDefined();
+			expect(cmdInner?.recovery?.reason).toBe("finalized_run_conflict");
+			expect(cmdInner?.recovery?.status).toBe("succeeded");
+			expect(cmdInner?.recovery?.runId).toBe(run1Id);
+			expect(cmdInner?.recovery?.workflowId).toBe(workflowId);
+			expect(cmdInner?.recovery?.conflictField).toBe("output_paths");
+			expect(cmdInner?.recovery?.nextSteps.read.length).toBeGreaterThan(0);
+			expect(cmdInner?.recovery?.nextSteps.write.length).toBeGreaterThan(0);
 
-			// 验证经过 xd:// 调用后，原 run1 的 run.json 文件依然逐字节未改变
-			const run1BytesAfterXd = await fs.readFile(run1JsonPath);
-			expect(run1BytesAfterXd).toEqual(run1BytesBefore);
+			// 验证经过 tool-command 调用后，原 run1 的 run.json 文件依然逐字节未改变
+			const run1BytesAfterCmd = await fs.readFile(run1JsonPath);
+			expect(run1BytesAfterCmd).toEqual(run1BytesBefore);
 
 			// 5. 按照恢复指引：显式 begin 新的 run2
 			const begin2 = await workspaceTool.execute("ws-begin-2", {

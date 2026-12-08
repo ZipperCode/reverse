@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import dexRepairDescription from "../prompts/tools/dex-repair.md" with { type: "text" };
 import type { ToolSession } from "./index";
@@ -172,7 +172,7 @@ export class DexRepairTool implements AgentTool<typeof dexRepairSchema, DexRepai
 		let inputStat: fs.Stats | undefined;
 
 		if (rawTarget) {
-			resolvedTarget = resolveReadPath(rawTarget, this.session.cwd);
+			resolvedTarget = await resolveReadPath(rawTarget, this.session.cwd);
 			if (!fs.existsSync(resolvedTarget)) {
 				throw new ToolError(`Target file not found: ${resolvedTarget}`);
 			}
@@ -189,7 +189,7 @@ export class DexRepairTool implements AgentTool<typeof dexRepairSchema, DexRepai
 		const rawRecords = params.records ?? params.dump ?? params.bins;
 		let resolvedRecords = rawRecords;
 		if (rawRecords && typeof rawRecords === "string") {
-			const candidatePath = resolveReadPath(rawRecords, this.session.cwd);
+			const candidatePath = await resolveReadPath(rawRecords, this.session.cwd);
 			if (fs.existsSync(candidatePath)) {
 				resolvedRecords = candidatePath;
 			}

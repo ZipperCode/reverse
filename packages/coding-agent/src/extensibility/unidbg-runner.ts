@@ -10,9 +10,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import type { MCPManager } from "../mcp/manager";
+import type { MCPManager, MCPManagerApi } from "../mcp/manager";
 import type { MCPServerConfig } from "../mcp/types";
-import { resolveStdioSpawnCommand } from "../mcp/transports/stdio";
+import { resolveStdioSpawnCommand } from "../mcp/host/stdio-upstream";
 import { validateJdk8 } from "./unidbg-builder";
 import { inspectUnidbg } from "./unidbg-detect";
 import { generateAndroidProbeHarness, type UnidbgEnvProfile } from "./unidbg-harness";
@@ -32,7 +32,7 @@ export interface UnidbgProcessInfo {
 	ready: boolean;
 	startTime: number;
 	process: ChildProcess;
-	mcpManager?: MCPManager;
+	mcpManager?: MCPManagerApi;
 	owner?: unknown;
 	logs?: string[];
 	lastOutput?: string;
@@ -48,7 +48,7 @@ export interface UnidbgLaunchOptions {
 	targetPath?: string;
 	arch?: 32 | 64 | "32" | "64";
 	backend?: "unicorn2" | "dynarmic";
-	mcpManager?: MCPManager;
+	mcpManager?: MCPManagerApi;
 	owner?: unknown;
 	timeoutMs?: number;
 	onLog?: (text: string) => void;
@@ -110,7 +110,11 @@ async function stopProcess(harness: UnidbgProcessInfo): Promise<void> {
 
 	if (harness.mcpManager) {
 		try {
-			await harness.mcpManager.disconnectServer(harness.serverName);
+			if ("disconnectServer" in harness.mcpManager) {
+				await (harness.mcpManager as MCPManager).disconnectServer(harness.serverName);
+			} else {
+				await harness.mcpManager.unmountServer(harness.serverName);
+			}
 		} catch {}
 	}
 
@@ -253,26 +257,24 @@ async function resolveModuleClasspath(unidbgDir: string, isIos: boolean, javaHom
 
 	try {
 		const resolvedCmd = await resolveStdioSpawnCommand(
-			{
-				type: "stdio",
-				command: mavenBin,
-				args: [
-					"-f",
-					path.join(moduleDir, "pom.xml"),
-					"dependency:build-classpath",
-					"-DincludeScope=test",
-					"-Dmdep.outputFile=target/unidbg-classpath.txt",
-					"-DskipTests",
-				],
-			},
+			mavenBin,
+			[
+				"-f",
+				path.join(moduleDir, "pom.xml"),
+				"dependency:build-classpath",
+				"-DincludeScope=test",
+				"-Dmdep.outputFile=target/unidbg-classpath.txt",
+				"-DskipTests",
+			],
 			{ cwd: unidbgDir, env, platform: process.platform },
 		);
 
-		const comp = spawnSync(resolvedCmd.cmd[0], resolvedCmd.cmd.slice(1), {
+		const isWinBatch = process.platform === "win32" && /\.(?:cmd|bat)$/i.test(resolvedCmd[0] ?? "");
+		const comp = spawnSync(resolvedCmd[0]!, resolvedCmd.slice(1), {
 			cwd: unidbgDir,
 			env,
-			windowsVerbatimArguments: resolvedCmd.windowsVerbatimArguments,
-			windowsHide: resolvedCmd.windowsHide,
+			windowsHide: true,
+			...(isWinBatch ? { shell: true } : {}),
 			encoding: "utf8",
 		});
 
@@ -692,8 +694,8 @@ export async function launchUnidbgHarness(options: UnidbgLaunchOptions): Promise
 	const serverName = `unidbg-mcp-${actualPort}`;
 
 	if (options.mcpManager) {
-		const existingConn = options.mcpManager.getConnection(serverName);
-		if (existingConn) {
+		const existingServer = options.mcpManager.describeServer(serverName);
+		if (existingServer) {
 			try {
 				child.kill("SIGKILL");
 			} catch {}
@@ -737,7 +739,11 @@ export async function launchUnidbgHarness(options: UnidbgLaunchOptions): Promise
 		options.onLog?.(`Unidbg harness process (PID: ${processInfo.pid}) exited with code ${code}, signal ${signal}\n`);
 		if (activeHarnesses.get(actualPort) === processInfo) {
 			if (processInfo.mcpManager) {
-				void processInfo.mcpManager.disconnectServer(serverName).catch(() => {});
+				const unmount =
+					"disconnectServer" in processInfo.mcpManager
+						? (processInfo.mcpManager as MCPManager).disconnectServer(serverName)
+						: processInfo.mcpManager.unmountServer(serverName);
+				void unmount.catch(() => {});
 			}
 			activeHarnesses.delete(actualPort);
 		}
@@ -748,7 +754,11 @@ export async function launchUnidbgHarness(options: UnidbgLaunchOptions): Promise
 		options.onLog?.(`Unidbg harness process error: ${err.message}\n`);
 		if (activeHarnesses.get(actualPort) === processInfo) {
 			if (processInfo.mcpManager) {
-				void processInfo.mcpManager.disconnectServer(serverName).catch(() => {});
+				const unmount =
+					"disconnectServer" in processInfo.mcpManager
+						? (processInfo.mcpManager as MCPManager).disconnectServer(serverName)
+						: processInfo.mcpManager.unmountServer(serverName);
+				void unmount.catch(() => {});
 			}
 			activeHarnesses.delete(actualPort);
 		}
@@ -774,35 +784,42 @@ export async function launchUnidbgHarness(options: UnidbgLaunchOptions): Promise
 		};
 
 		try {
-			const loadResult = await options.mcpManager.connectServers(
-				{ [serverName]: serverConfig },
-				{
-					[serverName]: {
-						provider: "reverse",
-						providerName: "unidbg",
-						path: "in-memory",
-						level: "native",
+			let isConnected = false;
+			if ("connectServers" in options.mcpManager) {
+				const localMgr = options.mcpManager as MCPManager;
+				const loadResult = await localMgr.connectServers(
+					{ [serverName]: serverConfig },
+					{
+						[serverName]: {
+							provider: "reverse",
+							providerName: "unidbg",
+							path: "in-memory",
+							level: "native",
+						},
 					},
-				},
-				undefined,
-				0,
-			);
-
-			const serverErr = loadResult.errors.get(serverName);
-			if (serverErr) {
-				await stopProcess(processInfo);
-				throw new Error(`Failed to mount ${serverName} into session: ${serverErr}`);
+					undefined,
+					0,
+				);
+				const serverErr = loadResult.errors.get(serverName);
+				if (serverErr) {
+					await stopProcess(processInfo);
+					throw new Error(`Failed to mount ${serverName} into session: ${serverErr}`);
+				}
+				isConnected = loadResult.connectedServers.includes(serverName);
+			} else {
+				const summary = await options.mcpManager.mountServer(serverName, serverConfig);
+				isConnected = summary.status === "connected";
 			}
-
-			let isConnected = loadResult.connectedServers.includes(serverName);
 			let tools = options.mcpManager.getTools().filter(t => t.mcpServerName === serverName);
 
 			if (!isConnected || tools.length === 0) {
-				try {
-					const status = await options.mcpManager.waitForStartup(5000);
-					isConnected = status.connected.includes(serverName);
-					tools = options.mcpManager.getTools().filter(t => t.mcpServerName === serverName);
-				} catch {}
+				if ("waitForStartup" in options.mcpManager) {
+					try {
+						const status = await (options.mcpManager as MCPManager).waitForStartup(5000);
+						isConnected = status.connected.includes(serverName);
+						tools = options.mcpManager.getTools().filter(t => t.mcpServerName === serverName);
+					} catch {}
+				}
 			}
 
 			if (!isConnected && tools.length === 0) {

@@ -206,6 +206,7 @@ export function checkToolRequirements(
 		requestedPlatform === "darwin" || requestedPlatform === "win32" ? requestedPlatform : "linux";
 	const env = deps.env ?? process.env;
 	const which: SkillRequirementWhich = deps.which ?? $which;
+	const secondaryCache = new Map<string, boolean>();
 
 	return requirements.map(requirement => {
 		// Public callers may bypass `readSkillRequirements`; never let a malformed
@@ -275,6 +276,14 @@ export function checkToolRequirements(
 		) {
 			foundPath = findRealDarwinJdk(env);
 		}
+		if (
+			descriptor.id !== "ida" &&
+			probeSecondaryMissing === undefined &&
+			adapterError === undefined &&
+			(foundPath === null || foundPath.length > 0)
+		) {
+			secondaryCache.set(`${requirement.id}\0${options.PATH ?? ""}`, foundPath === null);
+		}
 		const secondaryMissing = [
 			...(probeSecondaryMissing ?? []),
 			...(descriptor.secondary ?? []).filter(binary => {
@@ -283,6 +292,9 @@ export function checkToolRequirements(
 					...options,
 					PATH: secDesc ? (searchPathFor(secDesc, platform, env) ?? options.PATH) : options.PATH,
 				};
+				const cacheKey = `${binary}\0${secOptions.PATH ?? ""}`;
+				const cached = secondaryCache.get(cacheKey);
+				if (cached !== undefined) return cached;
 				let res = secDesc?.probe?.({ env, platform, which, settings: deps.settings, cwd: deps.cwd }) ?? null;
 				if (res && typeof res === "object") {
 					res = res.path;
@@ -290,16 +302,18 @@ export function checkToolRequirements(
 				if (res === null) {
 					res = which(binary, secOptions);
 				}
-				if (res === null) return true;
+				let isMissing = res === null;
 				if (
+					!isMissing &&
 					binary === "java" &&
 					res === "/usr/bin/java" &&
 					(platform === "darwin" || process.platform === "darwin") &&
 					(deps.which === undefined || deps.which === $which)
 				) {
-					return findRealDarwinJdk(env) === null;
+					isMissing = findRealDarwinJdk(env) === null;
 				}
-				return false;
+				secondaryCache.set(cacheKey, isMissing);
+				return isMissing;
 			}),
 		];
 		const missing = foundPath === null || secondaryMissing.length > 0;

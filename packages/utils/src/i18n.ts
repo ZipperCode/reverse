@@ -48,3 +48,12 @@ export function resolveEffectiveLocale(configuredLanguage?: string | null): Supp
 	if (configuredLanguage) return normalizeLocale(configuredLanguage);
 	return DEFAULT_LOCALE;
 }
+let cachedConfiguredLocale: string | null | undefined;
+
+export function setCachedConfiguredLocale(configuredLanguage: string | null | undefined): void {
+	cachedConfiguredLocale = configuredLanguage;
+}
+
+export function getCachedEffectiveLocale(): SupportedLocale {
+	return resolveEffectiveLocale(cachedConfiguredLocale);
+}

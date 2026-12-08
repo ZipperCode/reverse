@@ -23,7 +23,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { $which, prompt } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { resolveReadPath } from "./path-utils";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
@@ -787,7 +787,7 @@ export class AndroidNativeWorkflowTool implements AgentTool<
 			);
 		}
 
-		const resolvedPath = resolveReadPath(targetPath, this.session.cwd);
+		const resolvedPath = await resolveReadPath(targetPath, this.session.cwd);
 		try {
 			await fs.stat(resolvedPath);
 		} catch (err) {

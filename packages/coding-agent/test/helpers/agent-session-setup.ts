@@ -1,7 +1,9 @@
 import { Database } from "bun:sqlite";
+import type { AgentTool } from "@reverse/agent";
 import type { AssistantMessage } from "@reverse/ai";
 import type { AgentSession } from "@reverse/coding-agent/session/agent-session";
 import { AuthStorage, SqliteAuthCredentialStore } from "@reverse/coding-agent/session/auth-storage";
+import type { AdvisorToolFactory } from "@reverse/coding-agent/session/session-advisors";
 import { TodoTool } from "@reverse/coding-agent/tools";
 
 /**
@@ -51,4 +53,9 @@ export function activateTodoTool(session: AgentSession, cwd: string): void {
 			settings: session.settings,
 		}),
 	]);
+}
+
+/** Advisor tools that hand every advisor the same fixture instances; for mocks whose state does not matter. */
+export function fixedAdvisorTools(...tools: AgentTool[]): AdvisorToolFactory {
+	return { names: () => tools.map(tool => tool.name), create: () => ({ tools }) };
 }

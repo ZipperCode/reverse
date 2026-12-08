@@ -9,6 +9,7 @@ import type { ToolSession } from "@reverse/coding-agent/tools";
 import { EvalTool } from "@reverse/coding-agent/tools/eval";
 import { TempDir } from "@reverse/utils";
 import { restoreEnvValue } from "../helpers/settings-test-state";
+import { toolSession } from "../helpers/ucodingagen7";
 
 function languages(tool: EvalTool): string[] {
 	const wire = toolWireSchema(tool) as { properties: { language: { enum?: string[]; const?: string } } };
@@ -38,13 +39,7 @@ describe("eval Python availability contract", () => {
 	});
 
 	function session(overrides: Record<string, unknown> = {}): ToolSession {
-		return {
-			cwd: dir.path(),
-			hasUI: false,
-			getSessionFile: () => null,
-			getSessionSpawns: () => null,
-			settings: Settings.isolated(overrides),
-		};
+		return toolSession(dir.path(), { settings: Settings.isolated(overrides) });
 	}
 
 	it("publishes a failed probe before the next schema and prelude are requested", async () => {

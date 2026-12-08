@@ -28,7 +28,11 @@ import { BashTool } from "@reverse/coding-agent/tools/bash";
 import { ReadTool } from "@reverse/coding-agent/tools/read";
 import { WaitTool } from "@reverse/coding-agent/tools/wait";
 import { WriteTool } from "@reverse/coding-agent/tools/write";
-import { resolveXdevTool, type XdevState } from "@reverse/coding-agent/tools/xdev";
+import {
+	dispatchToolCommand,
+	resolveToolCommand,
+	type ToolCommandState,
+} from "@reverse/coding-agent/tools/tool-commands";
 import { Shell } from "@reverse/natives";
 import { type } from "@reverse/reversetype";
 import { TempDir } from "@reverse/utils";
@@ -46,6 +50,7 @@ function makeLiveAgentSession(
 		isStreaming: options?.isStreaming ?? true,
 		runStartedAt: options?.runStartedAt ?? 1000,
 		sessionManager: { getArtifactsDir: () => artifactsDir },
+		hasIrcInterrupts: () => false,
 	} as unknown as AgentSession;
 }
 
@@ -72,12 +77,12 @@ function makeToolSession(options: {
 	toolChoiceQueue?: ToolChoiceQueue;
 }): ToolSession {
 	const toolsByName = new Map<string, Tool>();
-	const xdev: XdevState = {
+	const toolCommands: ToolCommandState = {
 		tools: toolsByName,
 		mountedNames: new Set(["bash"]),
 		builtInNames: new Set(["bash", "read", "wait", "write"]),
 		isActive: () => true,
-		resolve: name => resolveXdevTool(xdev, name),
+		resolve: name => resolveToolCommand(toolCommands, name),
 	};
 	const session: ToolSession = {
 		cwd: tempDir.path(),
@@ -112,7 +117,7 @@ function makeToolSession(options: {
 		getToolChoiceQueue: () => options.toolChoiceQueue ?? new ToolChoiceQueue(),
 		buildToolChoice: toolName => ({ type: "function", name: toolName }),
 		isToolActive: () => true,
-		xdev,
+		toolCommands,
 		getToolByName: name => toolsByName.get(name),
 		getToolForEvalBridge: name => toolsByName.get(name),
 	};
@@ -433,15 +438,11 @@ describe("WaitPollGuard (#16)", () => {
 		});
 
 		const session = makeToolSession({ manager, agentId: "Main" });
-		const writeTool = session.getToolByName!("write") as AgentTool;
 		const guard = getWaitPollGuard(session);
 
-		// 1. Nested `write xd://bash` with `{"command":"true"}` is intercepted.
-		const xdResult = await writeTool.execute("xd-bash-noop", {
-			path: "xd://bash",
-			content: JSON.stringify({ command: "true" }),
-		});
-		expect(xdResult.useless).toBe(true);
+		// 1. Nested `dispatchToolCommand` for `bash` with `{"command":"true"}` is intercepted.
+		const cmdResult = await dispatchToolCommand(session.toolCommands!, "bash", { command: "true" }, "cmd-bash-noop");
+		expect(cmdResult.result.useless).toBe(true);
 		expect(guard.preventedNoopBashCount).toBe(1);
 
 		// 2. Eval bridge `callSessionTool("bash", { command: ":" })` is intercepted.

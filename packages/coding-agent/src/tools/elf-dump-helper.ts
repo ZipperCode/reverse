@@ -7,7 +7,7 @@
  */
 
 import * as crypto from "node:crypto";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { defaultFridaRunner, fridaDependency, type FridaRunner } from "./frida";
 
 export const DEFAULT_DUMP_MAX_BYTES = 64 * 1024 * 1024; // 64 MB

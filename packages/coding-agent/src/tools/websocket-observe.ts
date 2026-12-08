@@ -5,7 +5,7 @@ import * as fs from "node:fs/promises";
 import websocketObserveDescription from "../prompts/tools/websocket-observe.md" with { type: "text" };
 import { resolveReadPath, specialFileKind } from "./path-utils";
 import type { ToolSession } from "./index";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 
 /** Largest capture file this tool will read; analysis is offline and bounded. */
@@ -1129,7 +1129,7 @@ export class WebSocketObserveTool implements AgentTool<typeof websocketObserveSc
 	): Promise<AgentToolResult<WebSocketObserveDetails>> {
 		throwIfAborted(signal);
 		const options = validateParams(params);
-		const resolved = resolveReadPath(options.path, this.session.cwd);
+		const resolved = await resolveReadPath(options.path, this.session.cwd);
 
 		let stat;
 		try {

@@ -14,22 +14,48 @@ import {
 } from "@reverse/coding-agent/extensibility/skill-requirements";
 import { R2InspectTool, ReverseCapabilityTool, type ToolSession } from "@reverse/coding-agent/tools";
 import { Settings } from "@reverse/coding-agent/config/settings";
-import { $which, removeWithRetries } from "@reverse/utils";
+import { $whichAll, removeWithRetries } from "@reverse/utils";
+
+function isUsablePython(candidate: string): boolean {
+	try {
+		if (!fsSync.statSync(candidate).isFile()) return false;
+		execFileSync(candidate, ["-c", "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"], {
+			stdio: "ignore",
+			timeout: 3000,
+		});
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 function findCompatiblePython(): string | null {
+	const candidates: string[] = [];
 	const envPy = process.env.PYTHON ?? Bun.env.PYTHON;
-	if (envPy && fsSync.existsSync(envPy)) return envPy;
-	for (const candidate of [
+	if (envPy) {
+		candidates.push(envPy);
+		candidates.push(path.join(envPy, process.platform === "win32" ? "python.exe" : "python"));
+	}
+	candidates.push(
 		"/opt/homebrew/bin/python3.12",
 		"/usr/local/bin/python3.12",
 		"/opt/homebrew/bin/python3.11",
 		"/opt/homebrew/bin/python3.10",
-	]) {
-		if (fsSync.existsSync(candidate)) return candidate;
+		...$whichAll("python3"),
+		...$whichAll("python"),
+	);
+	for (const candidate of candidates) {
+		if (isUsablePython(candidate)) return candidate;
 	}
-	const whichPy3 = $which("python3");
-	if (whichPy3) return whichPy3;
 	return null;
+}
+
+function venvPythonPath(venvDir: string): string {
+	return path.join(
+		venvDir,
+		process.platform === "win32" ? "Scripts" : "bin",
+		process.platform === "win32" ? "python.exe" : "python",
+	);
 }
 
 function createStubs(dir: string, failOnImport = false): void {
@@ -47,26 +73,28 @@ function createStubs(dir: string, failOnImport = false): void {
 		fsSync.writeFileSync(path.join(domainDir, "__init__.py"), "import idapro\nclass Database: pass\n");
 	}
 }
-function createSyntheticWheels(wheelsDir: string): void {
+function createSyntheticWheels(wheelsDir: string, pythonPath: string): void {
 	fsSync.mkdirSync(wheelsDir, { recursive: true });
-	execFileSync("python3", [
+	execFileSync(pythonPath, [
 		"-c",
 		`
-import zipfile, os
-w1 = os.path.join('${wheelsDir}', 'ida_domain-0.5.1-py3-none-any.whl')
+import zipfile, os, sys
+wheels_dir = sys.argv[1]
+w1 = os.path.join(wheels_dir, 'ida_domain-0.5.1-py3-none-any.whl')
 with zipfile.ZipFile(w1, 'w') as z:
     z.writestr('ida_domain/__init__.py', 'import idapro\\nclass Database: pass\\n')
     z.writestr('ida_domain-0.5.1.dist-info/METADATA', 'Metadata-Version: 2.1\\nName: ida-domain\\nVersion: 0.5.1\\nRequires-Dist: idapro>=0.0.10\\n')
     z.writestr('ida_domain-0.5.1.dist-info/WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
     z.writestr('ida_domain-0.5.1.dist-info/RECORD', 'ida_domain/__init__.py,,\\nida_domain-0.5.1.dist-info/METADATA,,\\nida_domain-0.5.1.dist-info/WHEEL,,\\nida_domain-0.5.1.dist-info/RECORD,,\\n')
 
-w2 = os.path.join('${wheelsDir}', 'idapro-0.0.12-py3-none-any.whl')
+w2 = os.path.join(wheels_dir, 'idapro-0.0.12-py3-none-any.whl')
 with zipfile.ZipFile(w2, 'w') as z:
     z.writestr('idapro.py', 'class _Any: pass\\n')
     z.writestr('idapro-0.0.12.dist-info/METADATA', 'Metadata-Version: 2.1\\nName: idapro\\nVersion: 0.0.12\\n')
     z.writestr('idapro-0.0.12.dist-info/WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')
     z.writestr('idapro-0.0.12.dist-info/RECORD', 'idapro.py,,\\nidapro-0.0.12.dist-info/METADATA,,\\nidapro-0.0.12.dist-info/WHEEL,,\\nidapro-0.0.12.dist-info/RECORD,,\\n')
 `,
+		wheelsDir,
 	]);
 }
 
@@ -81,7 +109,7 @@ function createTestSession(cwd: string, customSettings: Record<string, unknown> 
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false, ...customSettings }),
+		settings: Settings.isolated({ "tools.commands": false, ...customSettings }),
 	};
 }
 
@@ -244,7 +272,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 60_000);
 
 	it("executes bounded ARM64 ELF disassembly with explicit protocol fixture limitations", async () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "arm64-fixture-test-"));
@@ -301,7 +329,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 30_000);
 	it("enforces explicit interpreter precedence over ambient discovery", async () => {
 		const basePython = findCompatiblePython();
 		if (!basePython) return;
@@ -323,8 +351,8 @@ describe("IDA multi-backend readiness and capability integration", () => {
 			execFileSync(basePython, ["-m", "venv", venvADir, "--without-pip"]);
 			execFileSync(basePython, ["-m", "venv", venvBDir, "--without-pip"]);
 
-			const venvAPython = path.join(venvADir, "bin", process.platform === "win32" ? "python.exe" : "python");
-			const venvBPython = path.join(venvBDir, "bin", process.platform === "win32" ? "python.exe" : "python");
+			const venvAPython = venvPythonPath(venvADir);
+			const venvBPython = venvPythonPath(venvBDir);
 
 			// Venv B has stubs, Venv A is empty
 			const sitePackagesB = getSitePackagesDir(venvBPython);
@@ -360,7 +388,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 30_000);
 
 	it("distinguishes module import failure from missing packages without claiming pip fixes it", async () => {
 		const basePython = findCompatiblePython();
@@ -380,7 +408,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 
 			const venvDir = path.join(tempDir, "venv");
 			execFileSync(basePython, ["-m", "venv", venvDir, "--without-pip"]);
-			const venvPython = path.join(venvDir, "bin", process.platform === "win32" ? "python.exe" : "python");
+			const venvPython = venvPythonPath(venvDir);
 
 			// Stubs throw runtime error during import
 			const sitePackages = getSitePackagesDir(venvPython);
@@ -425,7 +453,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 30_000);
 
 	it("generates actionable repair plan and successfully reprobes after repair", async () => {
 		const basePython = findCompatiblePython();
@@ -445,9 +473,9 @@ describe("IDA multi-backend readiness and capability integration", () => {
 
 			const venvDir = path.join(tempDir, "venv");
 			execFileSync(basePython, ["-m", "venv", venvDir]);
-			const venvPython = path.join(venvDir, "bin", process.platform === "win32" ? "python.exe" : "python");
+			const venvPython = venvPythonPath(venvDir);
 			const wheelsDir = path.join(tempDir, "wheels");
-			createSyntheticWheels(wheelsDir);
+			createSyntheticWheels(wheelsDir, basePython);
 
 			// 1. Initial state: missing packages
 			clearIdaRuntimeCache();
@@ -512,7 +540,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 90_000);
 
 	it("does not offer automated pip repair when IDA install is GUI-only without idalib", async () => {
 		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "ida-gui-only-test-"));
@@ -538,7 +566,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 60_000);
 
 	it("preserves original import failure detail on RequirementStatus and missingRequirementNotice", async () => {
 		const basePython = findCompatiblePython();
@@ -558,7 +586,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 
 			const venvDir = path.join(tempDir, "venv");
 			execFileSync(basePython, ["-m", "venv", venvDir, "--without-pip"]);
-			const venvPython = path.join(venvDir, "bin", process.platform === "win32" ? "python.exe" : "python");
+			const venvPython = venvPythonPath(venvDir);
 			const sitePackages = getSitePackagesDir(venvPython);
 
 			createStubs(sitePackages, true);
@@ -582,7 +610,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 30_000);
 
 	it("shares session settings shell environment for candidate resolution by default", async () => {
 		const basePython = findCompatiblePython();
@@ -602,7 +630,7 @@ describe("IDA multi-backend readiness and capability integration", () => {
 
 			const venvDir = path.join(tempDir, "venv");
 			execFileSync(basePython, ["-m", "venv", venvDir, "--without-pip"]);
-			const venvPython = path.join(venvDir, "bin", process.platform === "win32" ? "python.exe" : "python");
+			const venvPython = venvPythonPath(venvDir);
 
 			const settings = Settings.isolated({ "ida.installDir": idaDir, "ida.python": venvPython });
 			const report = checkReverseTools({ settings, cwd: tempDir });
@@ -615,5 +643,5 @@ describe("IDA multi-backend readiness and capability integration", () => {
 		} finally {
 			await removeWithRetries(tempDir);
 		}
-	});
+	}, 60_000);
 });

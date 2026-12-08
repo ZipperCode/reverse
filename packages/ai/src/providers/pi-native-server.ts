@@ -4,7 +4,7 @@
  * Where the OpenAI / Anthropic / Responses route modules translate foreign
  * wire shapes through pi-ai's canonical {@link Context}, this module accepts
  * the canonical shape *directly* — for clients that already speak pi-ai
- * (containerized reverse, reverse's sidecar auth-gateway).
+ * (containerized reverse, robomp's sidecar auth-gateway).
  * Skipping the wire-format → Context → wire-format round-trip cuts
  * per-request CPU but, more importantly, avoids the quantization that those
  * translations impose on first-class pi-ai fields (service tier, cache
@@ -27,6 +27,7 @@
  *   4xx/5xx: { error: { type, message } }
  */
 
+import { WIRE_OPTION_KEYS } from "../auth-gateway/caller-options";
 import type { AuthGatewayStreamControl } from "../auth-gateway/types";
 import * as AIError from "../error";
 import type { AssistantMessageEventStream, Context, SimpleStreamOptions } from "../types";
@@ -37,62 +38,6 @@ export interface PiNativeParsedRequest {
 	options: SimpleStreamOptions;
 	stream: boolean;
 }
-/**
- * Subset of {@link SimpleStreamOptions} accepted from the wire. Function-valued
- * fields (`fetch`, `onPayload`, `onResponse`, `onSseEvent`, exec handlers, the
- * provider-session map) and gateway-owned controls (`apiKey`, `signal`) are
- * intentionally absent — those are server-side concerns. Anything outside this
- * allow-list is dropped silently rather than 400ing, so clients can forward
- * `SimpleStreamOptions` from older / newer reverse builds without per-version
- * conditionals.
- */
-const ALLOWED_OPTION_KEYS: ReadonlySet<keyof SimpleStreamOptions> = new Set([
-	"temperature",
-	"topP",
-	"topK",
-	"minP",
-	"presencePenalty",
-	"frequencyPenalty",
-	"repetitionPenalty",
-	"stopSequences",
-	"maxTokens",
-	"maxHttpAttempts",
-	"cacheRetention",
-	"cachedContent",
-	"userProfileId",
-	"headers",
-	"initiatorOverride",
-	"maxRetryDelayMs",
-	"metadata",
-	"sessionId",
-	"promptCacheKey",
-	"promptCache",
-	"statefulResponses",
-	"storeResponses",
-	"codexAccessPrograms",
-	"streamFirstEventTimeoutMs",
-	"streamIdleTimeoutMs",
-	"reasoning",
-	"disableReasoning",
-	"forceReasoningOff",
-	"hideThinkingSummary",
-	"thinkingBudgets",
-	"toolChoice",
-	"serviceTier",
-	"guardrailIdentifier",
-	"guardrailVersion",
-	"guardrailTrace",
-	"requestMetadata",
-	"kimiApiFormat",
-	"syntheticApiFormat",
-	"preferWebsockets",
-	"openrouterVariant",
-	"loopGuard",
-	"acceptEmptyResponse",
-	// Anthropic on-demand compaction request: the gateway constructs the
-	// top-level `compaction` parameter, so the option must survive the hop.
-	"anthropicCompaction",
-] as const satisfies readonly (keyof SimpleStreamOptions)[]);
 
 // ---------------------------------------------------------------------------
 // parseRequest
@@ -147,7 +92,9 @@ export function parseRequest(body: unknown, _headers?: Headers): PiNativeParsedR
 		const optsBag = options as Record<string, unknown>;
 		for (const [k, v] of Object.entries(rawOpts)) {
 			if (v === undefined || v === null) continue;
-			if (!ALLOWED_OPTION_KEYS.has(k as keyof SimpleStreamOptions)) continue;
+			// Server-owned and unknown keys are dropped rather than rejected, so
+			// clients can forward `SimpleStreamOptions` from older or newer reverse builds.
+			if (!WIRE_OPTION_KEYS.has(k)) continue;
 			optsBag[k] = v;
 		}
 	}
@@ -184,7 +131,7 @@ const STREAM_KEEPALIVE_INTERVAL_MS = 15_000;
  * canonical event type IS the wire type. Including the rolling
  * `partial: AssistantMessage` on every delta is quadratic in turn length
  * on the wire, but for the loopback / sidecar topology this transport
- * targets (containerized reverse → host gateway, reverse slot → reverse-auth-gateway
+ * targets (containerized reverse → host gateway, robomp slot → reverse-auth-gateway
  * sidecar) the bandwidth cost is negligible compared to provider latency —
  * and the client gets to feed the events straight into its existing
  * `AssistantMessageEventStream.push()` plumbing with zero translation.
@@ -266,24 +213,5 @@ export function encodeStream(
 	});
 }
 
-// ---------------------------------------------------------------------------
-// formatError
-// ---------------------------------------------------------------------------
-
-/**
- * Pi-native error envelope:
- *   `{ error: { type, message } }`
- *
- * Mirrors OpenAI's outer shape (which clients/SDKs already parse) without the
- * provider-specific status taxonomy — pi-native callers consume `type`
- * directly.
- */
-export function formatError(status: number, type: string, message: string): Response {
-	return new Response(JSON.stringify({ error: { type, message } }), {
-		status,
-		headers: {
-			"Content-Type": "application/json; charset=utf-8",
-			"Cache-Control": "no-store",
-		},
-	});
-}
+/** @deprecated Use `noStoreErrorResponse` from `auth-gateway/http`. */
+export { noStoreErrorResponse as formatError } from "../auth-gateway/http";

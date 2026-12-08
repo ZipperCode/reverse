@@ -5,7 +5,7 @@ import * as net from "node:net";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import appExperimentDescription from "../prompts/tools/app-experiment.md" with { type: "text" };
 import type { EvidenceAssuranceLevel } from "../evidence/contracts";
@@ -340,6 +340,7 @@ export interface AppExperimentToolOptions {
 	which?: SkillRequirementWhich;
 	runner?: AdbRunner;
 	fetcher?: typeof fetch;
+	spawn?: typeof spawn;
 }
 
 const SERIAL_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -2598,7 +2599,7 @@ export class AppExperimentTool implements AgentTool<typeof appExperimentSchema, 
 					await fs.writeFile(flowPath, "", { mode: 0o600, flag: "wx" });
 
 					try {
-						child = spawn(
+						child = (this.options.spawn ?? spawn)(
 							dumpPath,
 							[
 								"--listen-host",

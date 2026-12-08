@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { spawn, type SpawnOptions } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as net from "node:net";
 import * as os from "node:os";
@@ -9,6 +10,13 @@ import type { ToolSession } from "../../src/tools";
 import type { AdbRunner } from "../../src/tools/adb-observe";
 import type { SkillRequirementWhich } from "../../src/extensibility/skill-requirements";
 import { removeWithRetries } from "@reverse/utils";
+
+const spawnFakeMitmdump: typeof spawn = ((command: string, args: readonly string[] = [], options?: SpawnOptions) => {
+	if (process.platform === "win32" && command.endsWith(".mjs")) {
+		return spawn(process.execPath, [command, ...args], options ?? {});
+	}
+	return spawn(command, args, options ?? {});
+}) as typeof spawn;
 
 interface TestSessionWithHooks extends ToolSession {
 	triggerDispose: () => void;
@@ -23,7 +31,7 @@ function createLifecycleTestSession(cwd: string): TestSessionWithHooks {
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		registerDisposeCallback: (cb: () => void) => {
 			disposeHooks.add(cb);
 			return () => disposeHooks.delete(cb);
@@ -229,6 +237,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 			const tool = new AppExperimentTool(session, {
 				runner: mockRunner,
 				which: mockWhich,
+				spawn: spawnFakeMitmdump,
 			});
 
 			// 1. 建立真实的 WebView forward
@@ -373,6 +382,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 			const tool = new AppExperimentTool(session, {
 				runner: mockRunner,
 				which: mockWhich,
+				spawn: spawnFakeMitmdump,
 			});
 
 			await tool.execute("start-call", {
@@ -413,7 +423,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 		try {
 			const mockWhich: SkillRequirementWhich = binary => (binary === "mitmdump" ? fakeProxy : null);
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { which: mockWhich });
+			const tool = new AppExperimentTool(session, { which: mockWhich, spawn: spawnFakeMitmdump });
 
 			// 启动 MITM，配置 1 秒超时
 			const startRes = await tool.execute("start-call", {
@@ -463,7 +473,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 		try {
 			const mockWhich: SkillRequirementWhich = binary => (binary === "mitmdump" ? fakeProxy : null);
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { which: mockWhich });
+			const tool = new AppExperimentTool(session, { which: mockWhich, spawn: spawnFakeMitmdump });
 
 			const startRes = await tool.execute("start-occupied", {
 				action: "mitm_capture",
@@ -494,7 +504,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 		try {
 			const mockWhich: SkillRequirementWhich = binary => (binary === "mitmdump" ? fakeProxy : null);
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { which: mockWhich });
+			const tool = new AppExperimentTool(session, { which: mockWhich, spawn: spawnFakeMitmdump });
 
 			const startRes = await tool.execute("start-flood", {
 				action: "mitm_capture",
@@ -523,7 +533,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 		try {
 			const mockWhich: SkillRequirementWhich = binary => (binary === "mitmdump" ? fakeProxy : null);
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { which: mockWhich });
+			const tool = new AppExperimentTool(session, { which: mockWhich, spawn: spawnFakeMitmdump });
 
 			// 首次启动
 			const startRes1 = await tool.execute("start-1", {
@@ -621,7 +631,11 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 			const mockWhich: SkillRequirementWhich = binary =>
 				binary === "mitmdump" ? fakeProxy : binary === "adb" ? "/usr/bin/adb" : null;
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { runner: mockRunner, which: mockWhich });
+			const tool = new AppExperimentTool(session, {
+				runner: mockRunner,
+				which: mockWhich,
+				spawn: spawnFakeMitmdump,
+			});
 
 			await tool.execute("start-call", {
 				action: "mitm_capture",
@@ -706,7 +720,11 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 			const mockWhich: SkillRequirementWhich = binary =>
 				binary === "mitmdump" ? fakeProxy : binary === "adb" ? "/usr/bin/adb" : null;
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { runner: mockRunner, which: mockWhich });
+			const tool = new AppExperimentTool(session, {
+				runner: mockRunner,
+				which: mockWhich,
+				spawn: spawnFakeMitmdump,
+			});
 
 			await tool.execute("start-call", {
 				action: "mitm_capture",
@@ -802,7 +820,11 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 			const mockWhich: SkillRequirementWhich = binary =>
 				binary === "mitmdump" ? fakeProxy : binary === "adb" ? "/usr/bin/adb" : null;
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { runner: mockRunner, which: mockWhich });
+			const tool = new AppExperimentTool(session, {
+				runner: mockRunner,
+				which: mockWhich,
+				spawn: spawnFakeMitmdump,
+			});
 
 			await tool.execute("start-call", {
 				action: "mitm_capture",
@@ -832,7 +854,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 			const mockWhich: SkillRequirementWhich = binary =>
 				binary === "mitmdump" ? (hasMitm ? fakeProxy : null) : null;
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { which: mockWhich });
+			const tool = new AppExperimentTool(session, { which: mockWhich, spawn: spawnFakeMitmdump });
 
 			const failRes = await tool.execute("start-fail", {
 				action: "mitm_capture",
@@ -866,7 +888,7 @@ describe("app_experiment lifecycle, MITM capture, and state ownership", () => {
 		try {
 			const mockWhich: SkillRequirementWhich = binary => (binary === "mitmdump" ? fakeProxy : null);
 			const session = createLifecycleTestSession(tempDir);
-			const tool = new AppExperimentTool(session, { which: mockWhich });
+			const tool = new AppExperimentTool(session, { which: mockWhich, spawn: spawnFakeMitmdump });
 
 			// 并发发起启动与停止
 			const startPromise = tool.execute("start-1", {

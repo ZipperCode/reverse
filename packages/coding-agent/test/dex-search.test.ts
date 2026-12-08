@@ -16,7 +16,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { crc32 } from "node:zlib";
 import * as vm from "node:vm";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { Settings } from "../src/config/settings";
 import type { ToolSession } from "../src/tools";
 import {

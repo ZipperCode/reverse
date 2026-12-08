@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolContext, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { getProjectDir } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import { resolveReadPath } from "./path-utils";
 import type { ToolSession } from "./index";
@@ -152,7 +152,7 @@ export class ReverseKnowledgeTool implements AgentTool<typeof reverseKnowledgeSc
 				const rawTarget = params.target ?? params.path;
 				if (rawTarget && !targetHash) {
 					try {
-						const resolved = resolveReadPath(rawTarget, this.session.cwd);
+						const resolved = await resolveReadPath(rawTarget, this.session.cwd);
 						const stat = await fs.stat(resolved);
 						if (stat.isFile()) {
 							const fh = await fs.open(resolved, "r");
@@ -255,7 +255,7 @@ export class ReverseKnowledgeTool implements AgentTool<typeof reverseKnowledgeSc
 				const rawTarget = params.target ?? params.path;
 				if (rawTarget && !targetHash) {
 					try {
-						const resolved = resolveReadPath(rawTarget, this.session.cwd);
+						const resolved = await resolveReadPath(rawTarget, this.session.cwd);
 						const stat = await fs.stat(resolved);
 						if (stat.isFile()) {
 							const fh = await fs.open(resolved, "r");
@@ -406,7 +406,7 @@ export class ReverseKnowledgeTool implements AgentTool<typeof reverseKnowledgeSc
 				const rawTarget = params.target ?? params.path;
 				if (rawTarget && !targetHash) {
 					try {
-						const resolved = resolveReadPath(rawTarget, this.session.cwd);
+						const resolved = await resolveReadPath(rawTarget, this.session.cwd);
 						const stat = await fs.stat(resolved);
 						if (stat.isFile()) {
 							const fh = await fs.open(resolved, "r");

@@ -3,8 +3,9 @@ import { buildParams } from "@reverse/ai/providers/openai-responses";
 import type { Context, Model } from "@reverse/ai/types";
 import { Effort } from "@reverse/catalog/effort";
 import { getBundledModel } from "@reverse/catalog/models";
+import { userContext } from "./helpers/uai9";
 
-const context: Context = { messages: [{ role: "user", content: "hello", timestamp: 0 }] };
+const context: Context = userContext("hello");
 
 function bundled(id: string): Model<"openai-responses"> {
 	const model = getBundledModel<"openai-responses">("abliteration", id);

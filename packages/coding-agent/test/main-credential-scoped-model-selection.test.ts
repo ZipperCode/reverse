@@ -1,13 +1,5 @@
-/**
- * Regression for #14075: `--model github-copilot/<id>` resolved against the
- * registry before the credential-scoped Copilot cache row was hydrated, so a
- * cached model absent from the bundled catalog fuzzy-matched its nearest
- * bundled sibling and the session silently ran a different model.
- */
-import { afterEach, beforeEach, expect, it } from "bun:test";
+import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import * as fsp from "node:fs/promises";
-import * as os from "node:os";
-import * as path from "node:path";
 import type { Api } from "@reverse/ai";
 import { buildModel } from "@reverse/catalog/build";
 import { closeModelCache, writeModelCache } from "@reverse/catalog/model-cache";
@@ -15,46 +7,38 @@ import { getBundledModel } from "@reverse/catalog/models";
 import { resolveModelCacheProviderId } from "@reverse/catalog/provider-models";
 import type { ModelSpec } from "@reverse/catalog/types";
 import { COPILOT_API_HEADERS } from "@reverse/catalog/wire/github-copilot";
-import { parseArgs } from "@reverse/coding-agent/cli/args";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { clearReverseExtensionCliRoots } from "@reverse/coding-agent/discovery/reverse-extension-roots";
 import { runRootCommand } from "@reverse/coding-agent/main";
 import type { CreateAgentSessionOptions } from "@reverse/coding-agent/sdk";
 import { AuthStorage } from "@reverse/coding-agent/session/auth-storage";
-import { __resetDirsFromEnvForTests, getModelDbPath, setAgentDir } from "@reverse/utils";
+import { __resetDirsFromEnvForTests, getModelDbPath, setAgentDir, TempDir } from "@reverse/utils";
 
-const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
-let agentDirRoot: string | undefined;
+import { headlessArgs } from "./helpers/Ucodingagen29";
 
+let root: TempDir;
+let savedAgentDir: string | undefined;
 beforeEach(async () => {
-	agentDirRoot = await fsp.mkdtemp(path.join(os.tmpdir(), "reverse-14075-agent-dir-"));
-	const agentDir = path.join(agentDirRoot, "agent");
+	savedAgentDir = process.env.REVERSE_CODING_AGENT_DIR;
+	root = await TempDir.create("@reverse-14075-agent-dir-");
+	const agentDir = root.join("agent");
 	await fsp.mkdir(agentDir);
 	setAgentDir(agentDir);
 });
 
 afterEach(async () => {
-	// `runRootCommand` registers the CLI's extension roots (`--no-extensions` → explicit-only) process-wide.
 	clearReverseExtensionCliRoots();
-
-	if (originalAgentDir === undefined) {
-		delete process.env.PI_CODING_AGENT_DIR;
-	} else {
-		process.env.PI_CODING_AGENT_DIR = originalAgentDir;
-	}
+	if (savedAgentDir === undefined) delete process.env.REVERSE_CODING_AGENT_DIR;
+	else process.env.REVERSE_CODING_AGENT_DIR = savedAgentDir;
 	__resetDirsFromEnvForTests();
-	if (agentDirRoot) {
-		// runRootCommand and writeModelCache opened <agentDir>/models.db; Windows cannot delete an open database.
-		closeModelCache();
-		await fsp.rm(agentDirRoot, { recursive: true, force: true });
-	}
+	closeModelCache();
+	await root.remove();
 });
 
-it("--model resolves a cached-only Copilot model exactly instead of its bundled sibling", async () => {
+it("--model resolves a cached-only Copilot model exactly instead of its bundled sibling (#14075)", async () => {
 	const apiKey = "ghu_test_token";
 	const sibling = getBundledModel("github-copilot", "claude-fable-5");
 	if (!sibling) throw new Error("Expected bundled Copilot claude-fable-5");
-	// A model Copilot serves live but the bundled catalog does not know yet.
 	const servedId = "claude-fable-5.5";
 	expect(getBundledModel("github-copilot", servedId)).toBeUndefined();
 	const served = buildModel({
@@ -76,14 +60,14 @@ it("--model resolves a cached-only Copilot model exactly instead of its bundled 
 
 	const authStorage = await AuthStorage.create(":memory:");
 	authStorage.keys.setRuntime("github-copilot", apiKey);
+	authStorage.keys.setRuntime("openrouter", "unavailable-key");
+	const peek = authStorage.keys.peek.bind(authStorage.keys);
+	const peekSpy = spyOn(authStorage.keys, "peek").mockImplementation(async (provider, options) => {
+		if (provider === "openrouter") throw new Error("Unrelated credential lookup failed");
+		return peek(provider, options);
+	});
 	const rawArgs = ["--model", `github-copilot/${servedId}`, "--print", "hello"];
-	const parsed = parseArgs(rawArgs);
-	parsed.noExtensions = true;
-	parsed.noSkills = true;
-	parsed.noRules = true;
-	parsed.noTools = true;
-	parsed.noLsp = true;
-	parsed.sessionDir = path.join(agentDirRoot ?? os.tmpdir(), "sessions");
+	const parsed = headlessArgs(rawArgs, root.join("sessions"));
 
 	let observedOptions: CreateAgentSessionOptions | undefined;
 	try {
@@ -98,6 +82,7 @@ it("--model resolves a cached-only Copilot model exactly instead of its bundled 
 	} catch (error) {
 		if (!(error instanceof Error) || error.message !== "stop after session options") throw error;
 	} finally {
+		peekSpy.mockRestore();
 		authStorage.close();
 	}
 

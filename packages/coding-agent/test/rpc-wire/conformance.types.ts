@@ -18,6 +18,7 @@ import type { BashResult } from "@reverse/coding-agent/exec/bash-executor";
 import type { GoalModeState } from "@reverse/coding-agent/goals/state";
 import type { RpcGoalResult } from "@reverse/coding-agent/modes/rpc/rpc-goal";
 import type { RpcMessagesPage } from "@reverse/coding-agent/modes/rpc/rpc-messages";
+import type { RpcModelPickerRole, RpcModelPickerRow } from "@reverse/coding-agent/modes/rpc/rpc-model-picker";
 import type {
 	RpcAbortAndRestoreQueueResult,
 	RpcAgentSessionEventFrame,
@@ -64,10 +65,10 @@ import type { RestoredQueuedMessage } from "@reverse/coding-agent/session/agent-
 import type { SessionStats } from "@reverse/coding-agent/session/agent-session";
 import type { BtwHistoryTurn } from "@reverse/coding-agent/session/btw-history";
 import type { UsageLimitState } from "@reverse/coding-agent/session/usage-limit";
-import type { ContextUsage } from "@reverse/tui/status-line/types";
-import type { LogoutAccount } from "@reverse/tui/overlays/logout-account-selector";
-import type { Goal } from "@reverse/tui/tools/goal";
-import type { TodoItem, TodoPhase } from "@reverse/tui/tools/todo";
+import type { ContextUsage } from "@reverse/coding-agent/modes/view-model/status-line/types";
+import type { LogoutAccount } from "@reverse/coding-agent/modes/view-model/overlays/logout-account-selector";
+import type { Goal } from "@reverse/coding-agent/tools/details/goal";
+import type { TodoItem, TodoPhase } from "@reverse/coding-agent/tools/details/todo";
 
 type Assert<T extends true> = T;
 type Leaf = string | number | boolean | null;
@@ -243,6 +244,7 @@ export type Frames = Assert<
 		uiConfirm: Inbound<Wire.ConfirmUiResponse, Extract<RpcExtensionUIResponse, { confirmed: unknown }>>;
 		uiCancel: Inbound<Wire.CancelUiResponse, Extract<RpcExtensionUIResponse, { cancelled: unknown }>>;
 		uiAnswers: Inbound<Wire.AnswersUiResponse, Extract<RpcExtensionUIResponse, { answers: unknown }>>;
+		uiData: Inbound<Wire.DataUiResponse, Extract<RpcExtensionUIResponse, { data: unknown }>>;
 		responseFailure: Outbound<Extract<RpcResponse, { success: false }>, Wire.RpcResponse>;
 	}>
 >;
@@ -267,6 +269,8 @@ export type State = Assert<
 		todoPhaseInbound: Inbound<Wire.TodoPhase, TodoPhase>;
 		todoItemInbound: InboundSubset<Wire.TodoItem, TodoItem>;
 		goal: Outbound<Goal, Wire.Goal>;
+		modelPickerRow: Outbound<RpcModelPickerRow, Wire.ModelPickerRow>;
+		modelPickerRole: Outbound<RpcModelPickerRole, Wire.ModelPickerRole>;
 		goalModeState: Outbound<GoalModeState, Wire.GoalModeState>;
 		goalResult: Outbound<RpcGoalResult, Wire.GoalResult>;
 		usageLimitLowPriority: Outbound<Extract<UsageLimitState, { stage: "low_priority" }>, Wire.UsageLimitLowPriority>;

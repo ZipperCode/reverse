@@ -1,4 +1,4 @@
-import { type MCPProgress, parseMCPProgress } from "@reverse/tui/tools/mcp";
+import { type MCPProgress, parseMCPProgress } from "../tools/mcp-progress";
 import { isRecord, logger } from "@reverse/utils";
 import { MCPNotificationMethods } from "./types";
 

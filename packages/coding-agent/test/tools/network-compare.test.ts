@@ -19,7 +19,7 @@ function createTestSession(cwd: string, options?: { planMode?: boolean }): ToolS
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		...(options?.planMode
 			? {
 					getPlanModeState: () => ({

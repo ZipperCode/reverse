@@ -23,8 +23,9 @@ import {
 	type TruncationResult,
 	truncateMiddle,
 	truncateTail,
-} from "@reverse/tui/tools/streaming-output";
-import { formatOutputNotice, type OutputMeta, type TruncationMeta } from "@reverse/tui/tools/output-meta";
+} from "./streaming-output";
+import { formatOutputNotice, type MinimizedMeta, type OutputMeta, type TruncationMeta } from "./output-meta-format";
+export type { OutputMeta };
 import { renderError } from "./tool-errors";
 import {
 	cfgToolsArtifactHeadBytes,
@@ -39,18 +40,21 @@ import {
 /** Minimal interface on `ArtifactManager` consulted for session capture-log budgeting. */
 export interface CaptureBudgetTracker {
 	ensureInitialized?(): Promise<void>;
-	getRemainingCaptureBudgetBytes(sessionMaxBytes: number): number | undefined;
-	isCaptureBudgetExhausted(sessionMaxBytes: number): boolean;
+	getRemainingCaptureBudgetBytes?(sessionMaxBytes: number): number | undefined;
+	isCaptureBudgetExhausted?(sessionMaxBytes: number): boolean;
 	reserveCaptureBytes?(filePath: string, bytes: number): void;
 	recordCapturedArtifact?(filePath: string, bytes: number): void;
 	recordCapturedById?(id: string, toolType: string, bytes: number): void;
-	recordCapturedBytes(bytes: number, filePath?: string): void;
+	recordCapturedBytes?(bytes: number, filePath?: string): void;
 }
+
+/** The sink's middle-elision marker line (`formatMiddleElisionMarker`): head lines above it, tail lines below. */
+const MIDDLE_ELISION_MARKER = /^\[…\d+(?:ln|B) elided…\]$/;
 /** Input for {@link OutputMetaBuilder.limits}. `columnUnit` defaults to `chars`. */
 export interface LimitsInput {
 	matchLimit?: number;
-	/** A bare number doubles as its suggestion; an object may pass `suggestion: null` to suppress the advice when the tool is already at its hard cap (#13263). */
-	resultLimit?: number | { reached: number; suggestion?: number | null };
+	/** A bare number doubles as its suggestion; an object may pass `suggestion: null` to suppress the advice when the tool is already at its hard cap (#13263), and `requested` to report a caller `limit` clamped to that cap. */
+	resultLimit?: number | { reached: number; suggestion?: number | null; requested?: number };
 	headLimit?: number;
 	columnMax?: number;
 	columnUnit?: "bytes" | "chars";
@@ -58,6 +62,8 @@ export interface LimitsInput {
 	columnLines?: { first: number; last: number };
 	/** Target the `:raw:<first>-<last>` recovery selector is appended to. */
 	columnSelectorBase?: string;
+	/** Bytes a `:raw` read of the first cut line returns when that line is larger, so the hint names the cap. */
+	columnRawByteCap?: number;
 }
 
 // =============================================================================
@@ -229,21 +235,30 @@ export class OutputMetaBuilder {
 		const artifactBudgetExhausted =
 			summary.artifactBudgetExhausted || summary.artifactError === "budget" ? true : undefined;
 
-		// Middle elision: the sink retained head + tail with an elision marker.
+		// Middle elision: the sink retained head + tail with an elision marker; the marker's line splits them.
 		if (summary.elidedBytes != null && summary.elidedBytes > 0) {
 			const elidedLines = summary.elidedLines ?? Math.max(0, totalLines - summary.outputLines);
+			const shown = summary.output.split("\n");
+			const markerAt = shown.findIndex(line => MIDDLE_ELISION_MARKER.test(line));
+			// Output ending in a newline has no line after it, though the counts carry an empty one.
+			const trailing = markerAt >= 0 && shown.length > markerAt + 1 && shown.at(-1) === "" ? 1 : 0;
+			const lastLine = totalLines - trailing;
 			const keptLines = Math.max(0, summary.outputLines - 1); // -1 for marker line
-			const headLines = Math.ceil(keptLines / 2);
-			const tailLines = keptLines - headLines;
+			// Lines from the marker on are the marker and the tail; the rest of `outputLines` is the head. A notice
+			// `dump(notice)` put above the head is not in `outputLines`, so it never counts as a head line.
+			const tailLines =
+				markerAt >= 0 ? shown.length - markerAt - 1 - trailing : keptLines - Math.ceil(keptLines / 2);
+			const headLines =
+				markerAt >= 0 ? Math.max(0, summary.outputLines - (shown.length - markerAt)) : Math.ceil(keptLines / 2);
 			this.#meta.truncation = {
 				direction: "middle",
 				truncatedBy: "middle",
-				totalLines,
+				totalLines: lastLine,
 				totalBytes: summary.totalBytes,
 				outputLines: summary.outputLines,
 				outputBytes: summary.outputBytes,
 				headRange: headLines > 0 ? { start: 1, end: headLines } : undefined,
-				tailRange: tailLines > 0 ? { start: totalLines - tailLines + 1, end: totalLines } : undefined,
+				tailRange: tailLines > 0 ? { start: lastLine - tailLines + 1, end: lastLine } : undefined,
 				elidedBytes: summary.elidedBytes,
 				elidedLines,
 				artifactId,
@@ -352,7 +367,7 @@ export class OutputMetaBuilder {
 			if (typeof limits.resultLimit === "number") {
 				this.resultLimit(limits.resultLimit);
 			} else {
-				this.resultLimit(limits.resultLimit.reached, limits.resultLimit.suggestion);
+				this.resultLimit(limits.resultLimit.reached, limits.resultLimit.suggestion, limits.resultLimit.requested);
 			}
 		}
 		if (limits.headLimit !== undefined) {
@@ -362,18 +377,23 @@ export class OutputMetaBuilder {
 			this.columnTruncated(limits.columnMax, limits.columnUnit, undefined, undefined, {
 				lines: limits.columnLines,
 				selectorBase: limits.columnSelectorBase,
+				rawByteCap: limits.columnRawByteCap,
 			});
 		}
 		return this;
 	}
 
-	/** Add result limit notice. No-op if reached <= 0. `suggestion: null` omits the "Use limit=" advice (hard cap reached); omitted suggestion defaults to doubling. */
-	resultLimit(reached: number, suggestion?: number | null): this {
+	/** Add result limit notice. No-op if reached <= 0. `suggestion: null` omits the "Use limit=" advice (hard cap reached); omitted suggestion defaults to doubling. `requested` reports a caller limit clamped to `reached`. */
+	resultLimit(reached: number, suggestion?: number | null, requested?: number): this {
 		if (reached <= 0) return this;
 		const resolved = suggestion === null ? undefined : (suggestion ?? reached * 2);
 		this.#meta.limits = {
 			...this.#meta.limits,
-			resultLimit: { reached, ...(resolved !== undefined ? { suggestion: resolved } : {}) },
+			resultLimit: {
+				reached,
+				...(resolved !== undefined ? { suggestion: resolved } : {}),
+				...(requested !== undefined ? { requested } : {}),
+			},
 		};
 		return this;
 	}
@@ -396,14 +416,14 @@ export class OutputMetaBuilder {
 	 * `artifactElidedBytes` marks an artifact the size cap cut to a head/tail sample.
 	 * `recovery.lines` (first to last cut line) lets the notice name the
 	 * `<selectorBase>:raw:<first>-<last>` read that returns those lines whole;
-	 * the base defaults to `artifact://<artifactId>`.
+	 * the base defaults to `local://<artifactId>.log`.
 	 */
 	columnTruncated(
 		maxColumn: number,
 		unit: "bytes" | "chars" = "chars",
 		artifactId?: string,
 		artifactElidedBytes?: number,
-		recovery?: { lines?: { first: number; last: number }; selectorBase?: string },
+		recovery?: { lines?: { first: number; last: number }; selectorBase?: string; rawByteCap?: number },
 	): this {
 		if (maxColumn <= 0) return this;
 		// Lines matter only with a target the recovery selector can read them from.
@@ -417,6 +437,7 @@ export class OutputMetaBuilder {
 				...(artifactId && artifactElidedBytes ? { artifactElidedBytes } : {}),
 				...(lines ? { lines } : {}),
 				...(lines && recovery?.selectorBase !== undefined ? { selectorBase: recovery.selectorBase } : {}),
+				...(lines && recovery?.rawByteCap !== undefined ? { rawByteCap: recovery.rawByteCap } : {}),
 			},
 		};
 		return this;
@@ -434,7 +455,7 @@ export class OutputMetaBuilder {
 		return this;
 	}
 
-	/** Add internal URL source info (skill://, agent://, artifact://). */
+	/** Add internal URL source info (skill://, agent://, local://). */
 	sourceInternal(value: string): this {
 		this.#meta.source = { type: "internal", value };
 		return this;
@@ -450,6 +471,12 @@ export class OutputMetaBuilder {
 	diagnostics(summary: string, messages: string[]): this {
 		if (messages.length === 0) return this;
 		this.#meta.diagnostics = { summary, messages };
+		return this;
+	}
+
+	/** Record the bash minimizer's rewrite. No-op when the output was not minimized. */
+	minimized(value: MinimizedMeta | undefined): this {
+		if (value) this.#meta.minimized = value;
 		return this;
 	}
 
@@ -537,11 +564,11 @@ export function resolveOutputSinkSpillThreshold(s: Settings | undefined): number
  * Slack on top of the configured spill threshold before the final-defense
  * inline byte cap fires. The OutputSink already bounds inline bodies to the
  * threshold; only notice slop (wall time, exit code, elision marker,
- * `[raw output: artifact://N]` footer) rides above it. The slack keeps the
+ * `[raw output: local://N.log]` footer) rides above it. The slack keeps the
  * cap a genuine last resort for paths that bypass the sink (e.g. ACP
  * client-bridge terminals) instead of re-truncating — and re-saving — every
- * sink-elided result (the double-artifact `Artifact: N+1` vs `artifact://N`
- * mismatch).
+ * sink-elided result (a second spill `N+1` while the footer still names
+ * `local://N.log`).
  */
 const INLINE_CAP_SLACK_BYTES = 2 * 1024;
 
@@ -590,7 +617,7 @@ export function isArtifactSessionBudgetExhausted(
 ): boolean {
 	if (!artifactManager) return false;
 	const sessionMaxBytes = resolveArtifactSessionMaxBytes(s);
-	return artifactManager.isCaptureBudgetExhausted(sessionMaxBytes);
+	return artifactManager.isCaptureBudgetExhausted?.(sessionMaxBytes) ?? false;
 }
 
 /**
@@ -605,7 +632,7 @@ export function resolveOutputSinkArtifactMaxBytes(
 	const megabytes = s ? cfgToolsArtifactMaxBytes.get(s) : cfgToolsArtifactMaxBytes.default;
 	const perCallBytes = Math.max(0, Math.floor(megabytes * 1024 * 1024));
 	const sessionMaxBytes = resolveArtifactSessionMaxBytes(s);
-	const remainingSessionBytes = artifactManager?.getRemainingCaptureBudgetBytes(sessionMaxBytes);
+	const remainingSessionBytes = artifactManager?.getRemainingCaptureBudgetBytes?.(sessionMaxBytes);
 	if (remainingSessionBytes === undefined) return perCallBytes;
 	if (perCallBytes === 0) return remainingSessionBytes;
 	return Math.min(perCallBytes, remainingSessionBytes);
@@ -658,7 +685,7 @@ async function spillLargeResultToArtifact(
 
 	// Persist the spilled output as a session capture artifact (bounded by per-call
 	// and cumulative session budgets) so elided bytes stay recoverable. Always
-	// truncate inline past the threshold, and only attach `artifact://` when saved.
+	// truncate inline past the threshold, and only attach `local://N.log` when saved.
 	let artifactId: string | undefined;
 	let artifactBytes: number | undefined;
 	let artifactElidedBytes: number | undefined;
@@ -668,7 +695,7 @@ async function spillLargeResultToArtifact(
 
 	const perCallMaxBytes = resolveOutputSinkArtifactMaxBytes(context?.settings);
 	const sessionMaxBytes = resolveArtifactSessionMaxBytes(context?.settings);
-	const artifactManager = sessionManager.getArtifactManager?.() ?? null;
+	const artifactManager = (sessionManager.getArtifactManager?.() ?? null) as CaptureBudgetTracker | null;
 	if (artifactManager?.ensureInitialized) {
 		try {
 			await artifactManager.ensureInitialized();
@@ -680,7 +707,7 @@ async function spillLargeResultToArtifact(
 	// A failed stream capture only left a preview here. Saving that preview
 	// would invent a misleading full-output recovery link, not recover the log.
 	if (!existingMeta?.artifactError) {
-		const remainingSessionBytes = artifactManager?.getRemainingCaptureBudgetBytes(sessionMaxBytes);
+		const remainingSessionBytes = artifactManager?.getRemainingCaptureBudgetBytes?.(sessionMaxBytes);
 		if (remainingSessionBytes !== undefined && remainingSessionBytes <= 0) {
 			artifactBudgetExhausted = true;
 			budgetError = true;
@@ -871,25 +898,56 @@ async function wrappedExecute(
 ): Promise<AgentToolResult> {
 	const originalExecute = this[kUnwrappedExecute];
 
+	let own: AgentToolResult;
+	let result: AgentToolResult;
 	try {
-		let result = await originalExecute.call(this, toolCallId, params, signal, onUpdate, context);
+		own = await originalExecute.call(this, toolCallId, params, signal, onUpdate, context);
+		// A program parses the result: elision markers and notices would corrupt its payload, so it
+		// gets the tool's own result with truncation left structured in `details.meta`.
+		if (context?.programmatic) return own;
 
 		// Spill large results to artifact, truncate to tail
-		result = await spillLargeResultToArtifact(result, this.name, context);
+		result = await spillLargeResultToArtifact(own, this.name, context);
 
 		// Append notices from meta
 		const meta: OutputMeta | undefined = result.details?.meta;
 		if (meta) {
-			return {
+			result = {
 				...result,
 				content: appendOutputNotice(result.content, meta),
 			};
 		}
-		return result;
 	} catch (e) {
 		// Re-throw with formatted message so agent-loop sets isError flag
 		throw new Error(renderError(e));
 	}
+	// The Spotlight experiment shapes what the agent's own calls return; calls a tool or script makes stay whole.
+	const shape = context?.spotlightShape;
+	if (shape && isAgentCall(this, toolCallId, context)) {
+		result = await shape({
+			tool: this.name,
+			toolCallId,
+			args: params,
+			own,
+			result,
+			signal,
+		});
+	}
+	return result;
+}
+
+/**
+ * Whether call `toolCallId` of `tool` is one the agent made: the loop's batch lists it under this tool's name. Calls
+ * dispatched under another tool's call (a tool command inside `bash`) or outside the loop (eval's tool bridge, an
+ * advisor) are not.
+ */
+function isAgentCall(tool: AgentTool, toolCallId: string, context: AgentToolContext): boolean {
+	const calls = context.toolCall?.toolCalls;
+	if (!calls) return false;
+	for (const call of calls) {
+		if (call.id === toolCallId) return call.name === tool.name || call.name === tool.customWireName;
+	}
+	return false;
 }
 
 /**

@@ -27,7 +27,7 @@ import {
 	type SessionOutputComparisonReport,
 	type SessionOutputMetricsReport,
 } from "@reverse/coding-agent/session/output-metrics";
-import { loadRuntimeIdentity } from "@reverse/coding-agent/session/runtime-identity";
+import { currentRuntimeIdentity } from "@reverse/coding-agent/session/runtime-identity";
 
 const USAGE = [
 	"Usage: bun scripts/session-output-metrics.ts <session.jsonl> [options]",
@@ -229,7 +229,7 @@ async function main(): Promise<void> {
 	const cli = parseCli(Bun.argv.slice(2));
 	if (!cli) return;
 
-	await loadRuntimeIdentity();
+	currentRuntimeIdentity();
 	const metrics = await computeSessionOutputMetrics(cli.sessionFile, {
 		artifactsDir: cli.artifactsDir,
 		maxLineBytes: cli.maxLineBytes,

@@ -42,7 +42,8 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type AssistantMessage, completeSimple, type Model, type Usage } from "@reverse/ai";
-import { type ConfiguredThinkingLevel, parseConfiguredThinkingLevel } from "@reverse/tui/thinking";
+import { type ConfiguredThinkingLevel } from "@reverse/coding-agent/utils/render-utils";
+import { parseConfiguredThinkingLevel } from "@reverse/coding-agent/thinking/levels";
 import { isEnoent, prompt } from "@reverse/utils";
 import { resolveRoleSelection } from "../src/config/model-resolver";
 import { roleCandidatePool } from "../src/config/model-roles";
@@ -380,7 +381,7 @@ async function createHeadlessSession(cwd: string, config: Config, agentId: strin
 		enableIrc: false,
 		disableExtensionDiscovery: true,
 		skipPythonPreflight: true,
-		cacheWarming: false,
+		cacheWarming: "off",
 		agentId,
 	});
 	await session.modelRegistry.refresh();

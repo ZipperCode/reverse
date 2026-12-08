@@ -1,21 +1,4 @@
-/**
- * Regression test for `loadCliExtensionProviders`.
- *
- * One-shot CLIs (`reverse bench`, dry-balance) build a bare `ModelRegistry` that
- * only knows built-in catalog providers. Before the helper existed they never
- * loaded extensions, so a provider contributed by an extension
- * (`pi.registerProvider(...)`, e.g. a custom OpenAI-compatible gateway under
- * `~/.reverse/agent/extensions/`) was invisible to model resolution and
- * `reverse bench <provider>/<model>` failed with "Model not found".
- *
- * Contract under test: after `loadCliExtensionProviders` drains the extension's
- * provider registrations into the registry, a `provider/id` selector for that
- * extension provider resolves. Discovery is disabled and the extension path is
- * passed explicitly so the test never touches the developer's real `~/.reverse`.
- */
-
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import * as fs from "node:fs/promises";
+import { expect, test } from "bun:test";
 import { AuthStorage } from "@reverse/ai";
 import { parseArgs } from "@reverse/coding-agent/cli/args";
 import { ModelRegistry } from "@reverse/coding-agent/config/model-registry";
@@ -25,15 +8,10 @@ import { buildSessionOptions } from "@reverse/coding-agent/main";
 import { loadCliExtensionProviders } from "@reverse/coding-agent/sdk";
 import { TempDir } from "@reverse/utils";
 
-let tmp: TempDir;
-let extPath: string;
-let dbPath: string;
-
-beforeAll(async () => {
-	tmp = await TempDir.create("@cli-ext-providers-");
-	extPath = tmp.join("ext.ts");
-	dbPath = tmp.join("auth.db");
-	await fs.writeFile(
+test("loadCliExtensionProviders makes one-shot CLI selectors resolve registered providers", async () => {
+	await using tmp = await TempDir.create("@cli-ext-providers-");
+	const extPath = tmp.join("ext.ts");
+	await Bun.write(
 		extPath,
 		`export default function (pi) {
 	pi.registerProvider("bench-gw", {
@@ -53,15 +31,7 @@ beforeAll(async () => {
 }
 `,
 	);
-});
-
-afterAll(async () => {
-	resetSettingsForTest();
-	await tmp.remove();
-});
-
-test("loadCliExtensionProviders makes extension providers resolvable by selector", async () => {
-	const authStorage = await AuthStorage.create(dbPath);
+	const authStorage = await AuthStorage.create(":memory:");
 	try {
 		const settings = await Settings.init({
 			inMemory: true,
@@ -70,27 +40,27 @@ test("loadCliExtensionProviders makes extension providers resolvable by selector
 		});
 		const modelRegistry = new ModelRegistry(authStorage);
 		const preferences = getModelMatchPreferences(settings);
-
-		// Before the drain the extension provider is unknown: resolution fails.
-		const before = resolveCliModel({ cliModel: "bench-gw/bench-model", modelRegistry, preferences });
-		expect(before.model).toBeUndefined();
+		const resolve = () => resolveCliModel({ cliModel: "bench-gw/bench-model", modelRegistry, preferences });
+		expect(resolve().model).toBeUndefined();
 
 		await loadCliExtensionProviders(modelRegistry, settings, tmp.path(), {
 			disableExtensionDiscovery: true,
 			additionalExtensionPaths: [extPath],
 		});
 
-		// After the drain the same selector resolves to the extension provider.
-		const after = resolveCliModel({ cliModel: "bench-gw/bench-model", modelRegistry, preferences });
-		expect(after.error).toBeUndefined();
-		expect(after.model?.provider).toBe("bench-gw");
-		expect(after.model?.id).toBe("bench-model");
+		const result = resolve();
+		expect(result.model).toMatchObject({ provider: "bench-gw", id: "bench-model" });
+		expect(result.error).toBeUndefined();
 	} finally {
 		authStorage.close();
+		resetSettingsForTest();
 	}
 });
 
 test("buildSessionOptions defers model resolution when provider and model are set alongside explicit extensions", async () => {
+	await using tmp = await TempDir.create("@cli-ext-providers-defer-");
+	const extPath = tmp.join("ext.ts");
+	await Bun.write(extPath, "export default function () {}\n");
 	const authStorage = await AuthStorage.create(tmp.join("auth-defer.db"));
 	try {
 		const settings = await Settings.init({ inMemory: true, cwd: tmp.path() });

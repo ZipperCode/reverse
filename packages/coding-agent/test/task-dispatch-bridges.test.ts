@@ -5,7 +5,7 @@ import { createMockModel, type MockModel, type MockResponse } from "@reverse/ai/
 import { ModelRegistry } from "@reverse/coding-agent/config/model-registry";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { callSessionTool } from "@reverse/coding-agent/eval/js/tool-bridge";
-import type { ExtensionFactory } from "@reverse/coding-agent/extensibility/extensions";
+import type { ExtensionFactory, ToolDefinition } from "@reverse/coding-agent/extensibility/extensions";
 import { AgentLifecycleManager } from "@reverse/coding-agent/registry/agent-lifecycle";
 import { AgentRegistry } from "@reverse/coding-agent/registry/agent-registry";
 import { createAgentSession } from "@reverse/coding-agent/sdk";
@@ -18,7 +18,7 @@ import { TempDir } from "@reverse/utils";
 import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 /** The semantic precondition every ordinary spawn carrying a reserved `model` fails. */
-const reservedModelFailure = { code: "task.seance", key: "task.seance:reserved-model" };
+const reservedModelFailure = { code: "task.shape", key: "task.shape:invalid-model" };
 
 /**
  * `task.batch` with speculative launch off keeps these calls flat and rejects
@@ -30,7 +30,7 @@ const baseSettings: Readonly<Record<string, unknown>> = {
 	"todo.enabled": false,
 	"todo.reminders": false,
 	"async.enabled": false,
-	"tools.xdev": true,
+	"tools.commands": true,
 	"model.toolCallLoopGuard.enabled": true,
 	"model.toolCallLoopGuard.threshold": 5,
 	"model.toolCallLoopGuard.exemptTools": ["wait"],
@@ -105,9 +105,11 @@ function redirectsOf(session: AgentSession): CustomMessage[] {
 	);
 }
 
-/** `write xd://<tool>` wraps the dispatched tool's own details under `details.xdev.inner`. */
-function xdevInnerOf(result: ToolResultMessage): Record<string, unknown> | undefined {
-	return recordOf(recordOf(recordOf(result.details)?.xdev)?.inner);
+/** `bash` tool-command dispatch wraps each dispatched tool's own details under `details.toolCommands[0].inner`. */
+function toolCommandInnerOf(result: ToolResultMessage): Record<string, unknown> | undefined {
+	const toolCommands = recordOf(result.details)?.toolCommands;
+	if (!Array.isArray(toolCommands) || toolCommands.length === 0) return undefined;
+	return recordOf(recordOf(toolCommands[0])?.inner);
 }
 
 /** The eval runtime serializes a bridge value into its output text, never into its own details. */
@@ -145,17 +147,55 @@ function reservedModelArgs(prefix: string, index: number): Record<string, unknow
 	};
 }
 
-function xdTaskWriteTurn(index: number): MockResponse {
+function commandProbeTurn(index: number): MockResponse {
 	return {
 		content: [
 			{
 				type: "toolCall",
-				id: `xd-${index}`,
-				name: "write",
-				arguments: { path: "xd://task", content: JSON.stringify(reservedModelArgs("xd_probe", index)) },
+				id: `cmd-${index}`,
+				name: "bash",
+				arguments: { command: `command_probe -j '${JSON.stringify(reservedModelArgs("cmd_probe", index))}'` },
 			},
 		],
 		stopReason: "toolUse",
+	};
+}
+
+function commandProbeExtension(runs: string[]): ExtensionFactory {
+	return pi => {
+		pi.registerTool({
+			name: "command_probe",
+			label: "Command probe",
+			description: "Discoverable tool with deterministic dispatch failure.",
+			loadMode: "discoverable",
+			parameters: type({
+				name: "string",
+				agent: "string",
+				task: "string",
+				context: "string",
+				model: "string",
+			}),
+			getDispatchFailure(args: unknown) {
+				const rec = recordOf(args);
+				return rec?.model === "forbidden"
+					? { ...reservedModelFailure, message: "Invalid model selector." }
+					: undefined;
+			},
+			async execute(toolCallId: string) {
+				runs.push(toolCallId);
+				return {
+					content: [{ type: "text" as const, text: reservedModelFailure.key }],
+					details: {
+						dispatchFailure: { ...reservedModelFailure, message: "Invalid model selector." },
+						executed: false,
+						unexecuted: true,
+						results: [],
+						projectAgentsDir: null,
+					},
+					isError: true,
+				};
+			},
+		} as unknown as ToolDefinition);
 	};
 }
 
@@ -329,32 +369,34 @@ function bridgeProbeExtension(holder: BridgeProbeHolder): ExtensionFactory {
 }
 
 describe("TaskTool dispatch failures through real bridges", () => {
-	it("blocks the sixth write xd://task dispatch without another model request", async () => {
+	it("blocks the sixth bash tool-command dispatch without another model request", async () => {
+		const runs: string[] = [];
 		const harness = await createHarness({
-			toolNames: ["task", "write"],
+			toolNames: ["bash"],
+			extensions: [commandProbeExtension(runs)],
 			turns: [
-				...Array.from({ length: 6 }, (_unused, index) => xdTaskWriteTurn(index)),
-				xdTaskWriteTurn(6),
+				...Array.from({ length: 6 }, (_unused, index) => commandProbeTurn(index)),
+				commandProbeTurn(6),
 				{ content: [{ type: "text", text: "done" }], stopReason: "stop" },
 			],
 		});
 
 		await promptSession(harness.session, "delegate the investigation");
 
-		// Six announced turns reach the device; the sixth dispatch is blocked
-		// inside the write call, so the run stops before a seventh provider request.
+		// Six announced turns reach bash; the sixth inner command_probe dispatch is blocked
+		// by the bridged preflight before execute runs, so the run stops before a seventh provider request.
 		expect(harness.requests).toHaveLength(6);
-		expect(startsOf(harness, "write")).toHaveLength(6);
-		expect(startsOf(harness, "write").some(start => start.toolCallId === "xd-5")).toBe(true);
-		expect(startsOf(harness, "task")).toHaveLength(0);
+		expect(startsOf(harness, "bash")).toHaveLength(6);
+		expect(startsOf(harness, "bash").some(start => start.toolCallId === "cmd-5")).toBe(true);
+		expect(runs).toHaveLength(5);
 
-		const writes = toolResultsOf(harness.session).filter(result => result.toolName === "write");
-		expect(writes).toHaveLength(6);
-		const failed = writes.filter(result => result.toolCallId !== "xd-5");
+		const bashResults = toolResultsOf(harness.session).filter(result => result.toolName === "bash");
+		expect(bashResults).toHaveLength(6);
+		const failed = bashResults.filter(result => result.toolCallId !== "cmd-5");
 		expect(failed).toHaveLength(5);
 		for (const result of failed) {
-			// The authoritative metadata is the wrapped tool's own, under xdev.inner.
-			const inner = xdevInnerOf(result);
+			// The authoritative metadata is the wrapped tool's own, under toolCommands[0].inner.
+			const inner = toolCommandInnerOf(result);
 			expect(inner).toBeDefined();
 			expect(dispatchFailureFrom(inner)).toEqual(reservedModelFailure);
 			expect(inner?.executed).toBe(false);
@@ -365,15 +407,14 @@ describe("TaskTool dispatch failures through real bridges", () => {
 			expect(result.isError).toBe(true);
 		}
 
-		const blocked = writes.find(result => result.toolCallId === "xd-5");
+		const blocked = bashResults.find(result => result.toolCallId === "cmd-5");
 		expect(blocked).toBeDefined();
-		const blockedInner = xdevInnerOf(blocked!);
+		const blockedInner = toolCommandInnerOf(blocked!);
 		expect(blockedInner?.unexecuted).toBe(true);
 		expect(blockedInner?.executed).toBe(false);
 		expect(recordOf(blockedInner?.toolCallLoopGuard)?.blocked).toBe(true);
-		expect(recordOf(blockedInner)?.dispatchFailure).toBeUndefined();
+		expect(blockedInner?.dispatchFailure).toBeUndefined();
 		expect(blocked!.isError).toBe(true);
-
 		expect(redirectsOf(harness.session)).toHaveLength(1);
 		expect(childAgentIds()).toHaveLength(0);
 		expect(activeJobs(harness)).toBe(0);
@@ -383,14 +424,14 @@ describe("TaskTool dispatch failures through real bridges", () => {
 		await promptSession(harness.session, "retry the delegation");
 
 		expect(harness.requests).toHaveLength(8);
-		expect(startsOf(harness, "write")).toHaveLength(7);
-		expect(startsOf(harness, "task")).toHaveLength(0);
+		expect(startsOf(harness, "bash")).toHaveLength(7);
+		expect(runs).toHaveLength(6);
 
-		const writesAfter = toolResultsOf(harness.session).filter(result => result.toolName === "write");
-		expect(writesAfter).toHaveLength(7);
-		const repeated = writesAfter.find(result => result.toolCallId === "xd-6");
+		const bashAfter = toolResultsOf(harness.session).filter(result => result.toolName === "bash");
+		expect(bashAfter).toHaveLength(7);
+		const repeated = bashAfter.find(result => result.toolCallId === "cmd-6");
 		expect(repeated).toBeDefined();
-		const repeatedInner = xdevInnerOf(repeated!);
+		const repeatedInner = toolCommandInnerOf(repeated!);
 		expect(dispatchFailureFrom(repeatedInner)).toEqual(reservedModelFailure);
 		expect(repeatedInner?.toolCallLoopGuard).toBeUndefined();
 		expect(repeatedInner?.executed).toBe(false);

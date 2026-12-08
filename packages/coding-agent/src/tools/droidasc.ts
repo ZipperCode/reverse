@@ -11,7 +11,7 @@ import {
 } from "../extensibility/skill-requirements";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 
 const droidascSchema = type({
@@ -338,7 +338,7 @@ export class DroidascTool implements AgentTool<typeof droidascSchema, DroidascTo
 		if (requestedTarget.length === 0) {
 			throw new ToolError("target is required (path to .apk file)");
 		}
-		const absolutePath = resolveReadPath(requestedTarget, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedTarget, this.session.cwd);
 		let info: Stats;
 		try {
 			info = await stat(absolutePath);

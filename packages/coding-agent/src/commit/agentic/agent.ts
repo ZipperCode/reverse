@@ -1,21 +1,21 @@
 import type { ThinkingLevel } from "@reverse/agent";
 import type { Api, Model } from "@reverse/ai";
-import { Markdown } from "@reverse/tui";
 import { prompt } from "@reverse/utils";
 import chalk from "@reverse/utils/chalk";
 import { INTENT_FIELD } from "@reverse/wire";
 import typesDescriptionPrompt from "../../commit/prompts/types-description.md" with { type: "text" };
 import type { ModelRegistry } from "../../config/model-registry";
 import type { Settings } from "../../config/settings";
-import { getMarkdownTheme } from "@reverse/tui/theme";
 import { createAgentSession } from "../../sdk";
 import type { AgentSessionEvent } from "../../session/agent-session";
 import type { AuthStorage } from "../../session/auth-storage";
-import type { SessionManager } from "../../session/session-manager";
+import { SessionManager } from "../../session/session-manager";
 import agentUserPrompt from "./prompts/session-user.md" with { type: "text" };
 import agentSystemPrompt from "./prompts/system.md" with { type: "text" };
 import type { CommitAgentState } from "./state";
 import { createCommitTools } from "./tools";
+import { renderMarkdown } from "@reverse/tui/text/markdown/render";
+import { currentTheme } from "@reverse/tui/theme/runtime";
 
 export interface CommitAgentInput {
 	cwd: string;
@@ -59,10 +59,10 @@ export async function runCommitAgentSession(input: CommitAgentInput): Promise<Co
 
 	const { session } = await createAgentSession({
 		cwd: input.cwd,
-		sessionManager: input.sessionManager,
+		sessionManager: input.sessionManager ?? SessionManager.inMemory(input.cwd),
 		authStorage: input.authStorage,
 		modelRegistry: input.modelRegistry,
-		cacheWarming: false,
+		cacheWarming: "off",
 		settings: input.settings,
 		model: input.model,
 		thinkingLevel: input.thinkingLevel,
@@ -226,8 +226,7 @@ function writeAssistantMessage(message: string): void {
 
 function renderMarkdownLines(message: string): readonly string[] {
 	const width = Math.max(40, process.stdout.columns ?? 100);
-	const markdown = new Markdown(message, 0, 0, getMarkdownTheme());
-	return markdown.render(width);
+	return renderMarkdown(message, width, { theme: currentTheme() });
 }
 
 function formatToolLabel(toolName: string): string {

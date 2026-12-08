@@ -1,6 +1,5 @@
-import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, it, vi } from "bun:test";
-import { AuthStorage, Effort, SqliteAuthCredentialStore } from "@reverse/ai";
+import { type AuthStorage, Effort } from "@reverse/ai";
 import { getBundledModel } from "@reverse/catalog/models";
 import { runAgenticCommit } from "@reverse/coding-agent/commit/agentic";
 import * as agentModule from "@reverse/coding-agent/commit/agentic/agent";
@@ -12,6 +11,8 @@ import { Settings } from "@reverse/coding-agent/config/settings";
 import * as sdkModule from "@reverse/coding-agent/sdk";
 import type { VcsGitRepo } from "@reverse/natives";
 import * as vcs from "@reverse/natives/vcs";
+
+import { createInMemoryAuthStorage } from "./helpers/agent-session-setup";
 
 let authStorage: AuthStorage | undefined;
 
@@ -27,7 +28,7 @@ describe("agentic commit model routing", () => {
 		const smolModel = getBundledModel("anthropic", "claude-sonnet-4-5");
 		if (!primaryModel || !smolModel) throw new Error("Expected bundled commit test models");
 
-		authStorage = new AuthStorage(new SqliteAuthCredentialStore(new Database(":memory:")));
+		authStorage = createInMemoryAuthStorage();
 		await authStorage.credentials.reload();
 		vi.spyOn(Settings, "init").mockResolvedValue(Settings.isolated());
 		vi.spyOn(ModelRegistry.prototype, "refresh").mockResolvedValue(undefined);

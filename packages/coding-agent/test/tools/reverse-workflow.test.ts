@@ -31,9 +31,9 @@ function createTestSession(cwd: string, options: { allocateArtifact?: boolean } 
 		hasUI: true,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		allocateOutputArtifact: options.allocateArtifact
-			? async (toolType: string) => {
+			? async (toolType = "workflow") => {
 					await fs.mkdir(artifactsDir, { recursive: true });
 					const id = `art-${Date.now()}`;
 					return { id, path: path.join(artifactsDir, `${id}.${toolType}.txt`) };

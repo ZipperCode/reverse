@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { type } from "@reverse/reversetype";
-import { resolvePromptCacheKey } from "../auth-gateway/http";
+import {
+	isOpenAIReasoningEffort,
+	isOpenAIServiceTier,
+	openAIErrorResponse,
+	resolvePromptCacheKey,
+} from "../auth-gateway/http";
 /**
  * Parsed inbound OpenAI chat-completions request, ready to feed into pi-ai
  * `stream(model, context, options)`.
@@ -14,7 +19,6 @@ import type {
 	ImageContent,
 	Message,
 	Model,
-	ServiceTier,
 	StopReason,
 	TextContent,
 	Tool,
@@ -33,29 +37,13 @@ import {
 import { decodeDataUri } from "./openai-data-uri";
 import {
 	geminiToolCallExtraContent,
+	geminiToolCallFunctionSignature,
 	rawGeminiToolCallSignature,
 	storeGeminiToolCallSignature,
 } from "./openai-completions";
 import { coerceNullMessageContentInPlace } from "./openai-shared";
 
 export type { ParsedRequest };
-
-type ReasoningEffort = NonNullable<ParsedRequest["options"]["reasoning"]>;
-
-function isReasoningEffort(value: unknown): value is ReasoningEffort {
-	return (
-		value === "minimal" ||
-		value === "low" ||
-		value === "medium" ||
-		value === "high" ||
-		value === "xhigh" ||
-		value === "max"
-	);
-}
-
-function isServiceTier(value: unknown): value is ServiceTier {
-	return value === "auto" || value === "default" || value === "flex" || value === "scale" || value === "priority";
-}
 
 const UNSUPPORTED_EXPLICIT_PROMPT_CACHE_MESSAGE =
 	"openai-chat: prompt_cache_options and prompt_cache_breakpoint are unsupported by this auth-gateway route; use /v1/pi/stream with options.promptCache instead";
@@ -91,11 +79,12 @@ function rejectUnsupportedExplicitPromptCacheFields(body: unknown): void {
 // ---------------------------------------------------------------------------
 
 export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
-	// Header capture is centralized in `auth-gateway/server.ts` (allow-listed
-	// headers like openai-organization/openai-project/openai-beta/x-stainless-*
-	// land on `options.headers` automatically). We consult `headers` here too
-	// for `resolvePromptCacheKey` to pull a cache identity out of inbound
-	// vendor-neutral headers when the body doesn't carry one.
+	// The gateway forwards allow-listed request headers (openai-organization,
+	// openai-project, openai-beta, x-stainless-*, …) itself, for the gateway
+	// token only (`applyCallerTrust` in `auth-gateway/caller-options.ts`). We
+	// consult `headers` here for `resolvePromptCacheKey` to pull a cache
+	// identity out of inbound vendor-neutral headers when the body doesn't
+	// carry one.
 	rejectUnsupportedExplicitPromptCacheFields(body);
 	const request =
 		typeof body === "object" && body !== null && !Array.isArray(body) ? (body as Record<string, unknown>) : undefined;
@@ -208,10 +197,10 @@ export function parseRequest(body: unknown, headers?: Headers): ParsedRequest {
 	if (data.parallel_tool_calls !== undefined) options.parallelToolCalls = data.parallel_tool_calls;
 	if (data.reasoning_effort === "none") {
 		options.forceReasoningOff = true;
-	} else if (data.reasoning_effort !== undefined && isReasoningEffort(data.reasoning_effort)) {
+	} else if (data.reasoning_effort !== undefined && isOpenAIReasoningEffort(data.reasoning_effort)) {
 		options.reasoning = data.reasoning_effort;
 	}
-	if (data.service_tier !== undefined && isServiceTier(data.service_tier)) {
+	if (data.service_tier !== undefined && isOpenAIServiceTier(data.service_tier)) {
 		options.serviceTier = data.service_tier;
 	}
 	if (data.metadata !== undefined) options.metadata = data.metadata;
@@ -299,7 +288,7 @@ function buildAssistantMessage(
 				}
 			}
 			// A Gemini tool call replays the signature its response carried; store it as this API's transport does.
-			const thoughtSignature = storeGeminiToolCallSignature(Reflect.get(raw, "extra_content"));
+			const thoughtSignature = storeGeminiToolCallSignature(raw);
 			const call: ToolCall = {
 				type: "toolCall",
 				id: raw.id,
@@ -336,7 +325,7 @@ function buildAssistantMessage(
  */
 export function adoptReplayedGeminiSignatures(context: Context, model: Model): void {
 	const nativeGemini =
-		model.api === "google-generative-ai" || model.api === "google-vertex" || model.api === "google-gemini-cli";
+		model.api === "google-generative-ai" || model.api === "google-vertex" || model.api === "google-interactions";
 	for (const message of context.messages) {
 		if (message.role !== "assistant") continue;
 		if (!message.content.some(block => block.type === "toolCall" && block.thoughtSignature)) continue;
@@ -420,6 +409,7 @@ function buildTools(tools: OpenAIChatTool[]): Tool[] | undefined {
 			name: t.function.name,
 			description: t.function.description ?? "",
 			parameters: (t.function.parameters ?? {}) as Record<string, unknown> as TSchema,
+			...(typeof t.function.strict === "boolean" ? { strict: t.function.strict } : {}),
 		});
 	}
 	return out;
@@ -467,10 +457,15 @@ export function encodeResponse(message: AssistantMessage, requestedModelId: stri
 	if (toolCalls.length > 0) {
 		responseMessage.tool_calls = toolCalls.map(tc => {
 			const extraContent = geminiToolCallExtraContent(tc.thoughtSignature);
+			const functionSignature = geminiToolCallFunctionSignature(tc.thoughtSignature);
 			return {
 				id: tc.id,
 				type: "function",
-				function: { name: tc.name, arguments: stringifyArgs(tc.arguments) },
+				function: {
+					name: tc.name,
+					arguments: stringifyArgs(tc.arguments),
+					...(functionSignature ? { thought_signature: functionSignature } : {}),
+				},
 				...(extraContent ? { extra_content: extraContent } : {}),
 			};
 		});
@@ -636,7 +631,13 @@ export function encodeStream(
 			// concatenation-safe corrective chunk before the finish.
 			const sentToolMeta = new Map<
 				number,
-				{ id: string; name: string; hasArgumentBytes: boolean; signed: boolean }
+				{
+					id: string;
+					name: string;
+					hasArgumentBytes: boolean;
+					sentExtraContent: boolean;
+					sentFunctionSignature: boolean;
+				}
 			>();
 			let nextToolIndex = 0;
 			let hasToolCalls = false;
@@ -686,13 +687,15 @@ export function encodeStream(
 							toolIndexByContentIndex.set(event.contentIndex, idx);
 							const partial = event.partial.content[event.contentIndex];
 							const call = partial && partial.type === "toolCall" ? partial : undefined;
+							const extraContent = geminiToolCallExtraContent(call?.thoughtSignature);
+							const functionSignature = geminiToolCallFunctionSignature(call?.thoughtSignature);
 							sentToolMeta.set(idx, {
 								id: call?.id ?? "",
 								name: call?.name ?? "",
 								hasArgumentBytes: false,
-								signed: Boolean(call?.thoughtSignature),
+								sentExtraContent: extraContent !== undefined,
+								sentFunctionSignature: functionSignature !== undefined,
 							});
-							const extraContent = geminiToolCallExtraContent(call?.thoughtSignature);
 							writeSse(
 								controller,
 								baseChunk(
@@ -702,7 +705,11 @@ export function encodeStream(
 												index: idx,
 												id: call?.id ?? "",
 												type: "function",
-												function: { name: call?.name ?? "", arguments: "" },
+												function: {
+													name: call?.name ?? "",
+													arguments: "",
+													...(functionSignature ? { thought_signature: functionSignature } : {}),
+												},
 												...(extraContent ? { extra_content: extraContent } : {}),
 											},
 										],
@@ -740,14 +747,18 @@ export function encodeStream(
 							const correctArguments = sent.hasArgumentBytes
 								? undefined
 								: stringifyArgs(event.toolCall.arguments);
-							const extraContent = sent.signed
+							const extraContent = sent.sentExtraContent
 								? undefined
 								: geminiToolCallExtraContent(event.toolCall.thoughtSignature);
+							const functionSignature = sent.sentFunctionSignature
+								? undefined
+								: geminiToolCallFunctionSignature(event.toolCall.thoughtSignature);
 							if (
 								correctId !== undefined ||
 								correctName !== undefined ||
 								correctArguments !== undefined ||
-								extraContent !== undefined
+								extraContent !== undefined ||
+								functionSignature !== undefined
 							) {
 								writeSse(
 									controller,
@@ -758,12 +769,17 @@ export function encodeStream(
 													index: idx,
 													...(extraContent ? { extra_content: extraContent } : {}),
 													...(correctId !== undefined ? { id: correctId } : {}),
-													...(correctName !== undefined || correctArguments !== undefined
+													...(correctName !== undefined ||
+													correctArguments !== undefined ||
+													functionSignature !== undefined
 														? {
 																function: {
 																	...(correctName !== undefined ? { name: correctName } : {}),
 																	...(correctArguments !== undefined
 																		? { arguments: correctArguments }
+																		: {}),
+																	...(functionSignature !== undefined
+																		? { thought_signature: functionSignature }
 																		: {}),
 																},
 															}
@@ -842,9 +858,4 @@ export function encodeStream(
  *   `{ error: { message, type } }`
  * Matches the shape the official SDK auto-parses into `APIError`.
  */
-export function formatError(status: number, type: string, message: string): Response {
-	return new Response(JSON.stringify({ error: { message, type } }), {
-		status,
-		headers: { "Content-Type": "application/json" },
-	});
-}
+export const formatError = openAIErrorResponse;

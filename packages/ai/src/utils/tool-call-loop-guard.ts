@@ -14,11 +14,20 @@ const PENDING_WARNING_LIMIT = 16;
 const BLOCKED_BATCH_LIMIT = 4;
 /** Prepared-call argument records kept for exact-batch comparisons. */
 const DISPATCHED_ARGS_LIMIT = 1024;
+const PATH_ARGUMENT_KEY =
+	/(?:^|[_-])(?:paths?|files?|filepaths?|filenames?|dirs?|directories?|cwd|urls?|uris?)(?:[_-]|$)/i;
+/** Argument keys whose changing value advances through a result set instead of repeating it. */
+const PROGRESS_ARGUMENT_KEY =
+	/(?:^|[_-])(?:skip|offset|limit|page(?:num|index|size)?|cursor|since|before|after|start|from|first|take)(?:[_-]|$)/i;
+/** A whitespace-delimited token that names a distinct filesystem target. Digits inside it stay. */
+const PATH_LIKE_TOKEN = /[/\\]|\.[A-Za-z0-9_-]{1,8}$/;
 
 /** Runtime settings for cross-turn tool-call repetition detection. */
 export interface ToolCallLoopGuardOptions {
 	readonly threshold: number;
 	readonly exemptTools: readonly string[];
+	/** Lets transport calls inherit an exemption from their dispatched tool without exempting the transport itself. */
+	readonly exemptionAlias?: (call: ToolCall) => string | undefined;
 }
 
 /** A completed assistant turn plus the tool results it produced. */
@@ -27,11 +36,19 @@ export interface ToolCallLoopTurn {
 	readonly toolResults: readonly ToolResultMessage[];
 	/** The turn also delivered context outside its tool results (extension `additionalContext`). */
 	readonly injectedContext?: boolean;
+	/** Calls that named no tool the harness could resolve, so nothing ran. */
+	readonly unresolvedToolCallIds?: readonly string[];
 }
 
-/** Details needed to steer the model away from a repeated tool call. */
+/**
+ * Details needed to steer the model away from a tool-call loop.
+ *
+ * `repeated_tool_call`: the same calls repeated across consecutive turns.
+ * `unresolved_tool_call`: consecutive turns called only tools that do not
+ * exist, whatever their names or arguments; the reported call is the latest.
+ */
 export interface RepeatedToolCallDetection {
-	readonly kind: "repeated_tool_call";
+	readonly kind: "repeated_tool_call" | "unresolved_tool_call";
 	readonly toolName: string;
 	readonly count: number;
 	readonly resultSummary: string;
@@ -131,6 +148,46 @@ function canonicalTurn(
 	);
 }
 
+/** Erases digits in prose-like strings while keeping path-like tokens verbatim. */
+function normalizeStringDigits(value: string): string {
+	return value
+		.split(/(\s+)/)
+		.map(part => (PATH_LIKE_TOKEN.test(part) ? part : part.replace(/\d+/g, "<n>")))
+		.join("");
+}
+
+function normalizeToolCallValue(value: unknown, key?: string): unknown {
+	if (Array.isArray(value)) {
+		return value.map(item => normalizeToolCallValue(item, key));
+	}
+	const snakeKey = key?.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+	const verbatimValue =
+		snakeKey !== undefined && (PATH_ARGUMENT_KEY.test(snakeKey) || PROGRESS_ARGUMENT_KEY.test(snakeKey));
+	if (typeof value === "string") {
+		return ["string", verbatimValue ? value : normalizeStringDigits(value)];
+	}
+	if (typeof value === "number") return verbatimValue ? value : ["number"];
+	if (!value || typeof value !== "object") {
+		return value;
+	}
+
+	const input = value as Record<string, unknown>;
+	const output: Record<string, unknown> = {};
+	for (const key of Object.keys(input).sort()) {
+		if (key === INTENT_FIELD || key === LEGACY_INTENT_FIELD) continue;
+		output[key] = normalizeToolCallValue(input[key], key);
+	}
+	return output;
+}
+
+function normalizeAssistantText(message: AssistantMessage): string {
+	const textParts: string[] = [];
+	for (const part of message.content) {
+		if (part.type === "text") textParts.push(part.text);
+	}
+	return textParts.join(" ").replace(/\s+/g, " ").trim();
+}
+
 function summarizeText(text: string, limit: number): string {
 	let summary = text.replace(/\s+/g, " ").trim();
 	if (summary.length > limit) {
@@ -172,13 +229,15 @@ export function readDeterministicDispatchFailure(details: unknown): Deterministi
 }
 
 /**
- * Detects repeated tool calls across model turns: byte-identical batches
- * (after canonicalizing key order and harness intent fields) and reissues of a
- * deterministic dispatch failure tracked by its semantic key.
+ * Detects tool-call loops across model turns: consecutive identical or
+ * normalized-identical calls, consecutive turns whose every call failed to
+ * resolve to a tool, and reissues of a deterministic dispatch failure tracked
+ * by its semantic key.
  */
 export class ToolCallLoopGuard {
 	#threshold: number;
 	#exemptTools: ReadonlySet<string>;
+	#exemptionAlias: ((call: ToolCall) => string | undefined) | undefined;
 	#lastHash: string | undefined;
 	#count = 0;
 	#blockedBatches: BlockedBatch[] = [];
@@ -189,10 +248,22 @@ export class ToolCallLoopGuard {
 	#observedResults = new Set<string>();
 	/** Final arguments each prepared call would dispatch, keyed by tool-call id. */
 	#dispatchedArgs = new Map<string, string>();
+	#lastNormalizedHash: string | undefined;
+	#lastAssistantText: string | undefined;
+	#unresolvedCount = 0;
 
+	/** Keeps transport-specific exemption policy outside the shared repetition detector. */
 	constructor(options: ToolCallLoopGuardOptions) {
 		this.#threshold = Math.max(1, Math.trunc(options.threshold));
 		this.#exemptTools = new Set(options.exemptTools);
+		this.#exemptionAlias = options.exemptionAlias;
+	}
+
+	/** Applies the same exemption policy when counting turns and choosing the reported call. */
+	#isExempt(call: ToolCall): boolean {
+		if (this.#exemptTools.has(call.name)) return true;
+		const alias = this.#exemptionAlias?.(call);
+		return alias !== undefined && this.#exemptTools.has(alias);
 	}
 
 	/** Clears every turn, batch, and precondition record (prompt/session boundary). */
@@ -205,6 +276,9 @@ export class ToolCallLoopGuard {
 		this.#pendingWarnings.clear();
 		this.#observedResults.clear();
 		this.#dispatchedArgs.clear();
+		this.#lastNormalizedHash = undefined;
+		this.#lastAssistantText = undefined;
+		this.#unresolvedCount = 0;
 	}
 
 	/**
@@ -250,9 +324,18 @@ export class ToolCallLoopGuard {
 		if (toolCalls.length === 0) {
 			this.#lastHash = undefined;
 			this.#count = 0;
+			this.#lastNormalizedHash = undefined;
+			this.#lastAssistantText = undefined;
+			this.#unresolvedCount = 0;
 			return null;
 		}
-		if (toolCalls.every(tc => this.#exemptTools.has(tc.name))) {
+		const unresolvedIds = turn.unresolvedToolCallIds;
+		if (unresolvedIds !== undefined && toolCalls.every(tc => unresolvedIds.includes(tc.id))) {
+			// Nothing ran, so no state changed: varying the missing name or its
+			// arguments is still no progress. Exemptions cover real polling
+			// tools; a call that resolved to nothing polls nothing.
+			this.#unresolvedCount++;
+		} else if (toolCalls.every(tc => this.#isExempt(tc))) {
 			// An exempt poll its tool flagged useless (a wait that elapsed or found
 			// nothing to wait for) is skipped, so alternating it with a repeated call
 			// cannot hide the loop. Any other exempt turn, failures included, may have
@@ -264,8 +347,13 @@ export class ToolCallLoopGuard {
 			if (!idle) {
 				this.#lastHash = undefined;
 				this.#count = 0;
+				this.#lastNormalizedHash = undefined;
+				this.#lastAssistantText = undefined;
+				this.#unresolvedCount = 0;
 			}
 			return null;
+		} else {
+			this.#unresolvedCount = 0;
 		}
 
 		const turnHash = canonicalTurn(toolCalls, tc => this.#dispatchedArgs.get(tc.id));
@@ -277,10 +365,21 @@ export class ToolCallLoopGuard {
 				// and no model step followed, so no second redirect is earned.
 				this.#lastHash = undefined;
 				this.#count = 0;
+				this.#lastNormalizedHash = undefined;
+				this.#lastAssistantText = undefined;
 				return null;
 			}
 		}
-		if (turnHash === this.#lastHash) {
+		const normalizedCalls = toolCalls
+			.map(tc => JSON.stringify([tc.name, normalizeToolCallValue(tc.arguments)]))
+			.sort();
+		const normalizedHash = JSON.stringify(normalizedCalls);
+		const assistantText = normalizeAssistantText(turn.message);
+		const normalizedRepeat =
+			assistantText.length > 0 &&
+			normalizedHash === this.#lastNormalizedHash &&
+			assistantText === this.#lastAssistantText;
+		if (turnHash === this.#lastHash || normalizedRepeat) {
 			this.#count++;
 		} else {
 			// Only the batch immediately following the warning is blocked; once the
@@ -290,21 +389,38 @@ export class ToolCallLoopGuard {
 			this.#lastHash = turnHash;
 			this.#count = 1;
 		}
+		this.#lastHash = turnHash;
+		this.#lastNormalizedHash = assistantText.length > 0 ? normalizedHash : undefined;
+		this.#lastAssistantText = assistantText.length > 0 ? assistantText : undefined;
 
+		// The unresolved streak wins a tie: "that tool does not exist" is the
+		// corrective an identical miss needs, not "change the arguments".
+		if (this.#unresolvedCount >= this.#threshold) {
+			return this.#detection("unresolved_tool_call", toolCalls[toolCalls.length - 1]!, this.#unresolvedCount, turn);
+		}
 		if (this.#count < this.#threshold) return null;
-		const reportCall = toolCalls.find(tc => !this.#exemptTools.has(tc.name)) ?? toolCalls[0]!;
+		const reportCall = toolCalls.find(tc => !this.#isExempt(tc)) ?? toolCalls[0]!;
 		// Any non-exempt call in the batch may be the structured rejection: a
 		// leading successful call must not hide a later deterministic failure.
 		const hasDispatchFailure = toolCalls.some(call => {
-			if (this.#exemptTools.has(call.name)) return false;
+			if (this.#isExempt(call)) return false;
 			const result = turn.toolResults.find(candidate => candidate.toolCallId === call.id);
 			return result?.isError === true && readDeterministicDispatchFailure(result.details) !== undefined;
 		});
 		this.#rememberBlockedBatch(turnHash, reportCall.name, this.#count, hasDispatchFailure);
+		return this.#detection("repeated_tool_call", reportCall, this.#count, turn);
+	}
+
+	#detection(
+		kind: RepeatedToolCallDetection["kind"],
+		reportCall: ToolCall,
+		count: number,
+		turn: ToolCallLoopTurn,
+	): RepeatedToolCallDetection {
 		return {
-			kind: "repeated_tool_call",
+			kind,
 			toolName: reportCall.name,
-			count: this.#count,
+			count,
 			resultSummary: summarizeToolResult(turn.toolResults, reportCall.id),
 			argumentsSummary: summarizeText(
 				this.#dispatchedArgs.get(reportCall.id) ?? JSON.stringify(canonicalizeToolCallValue(reportCall.arguments)),
@@ -413,7 +529,7 @@ export class ToolCallLoopGuard {
 	 */
 	blockedRepeatedBatch(toolCalls: readonly ToolCall[]): RepeatedToolCallBlock | null {
 		if (this.#blockedBatches.length === 0) return null;
-		const active = toolCalls.filter(tc => !this.#exemptTools.has(tc.name));
+		const active = toolCalls.filter(tc => !this.#isExempt(tc));
 		if (active.length === 0) return null;
 		const hash = canonicalTurn(toolCalls, tc => this.#dispatchedArgs.get(tc.id));
 		const blocked = this.#blockedBatches.find(candidate => candidate.hash === hash);
@@ -426,6 +542,8 @@ export class ToolCallLoopGuard {
 		this.#expectedBlockedHash = hash;
 		this.#lastHash = undefined;
 		this.#count = 0;
+		this.#lastNormalizedHash = undefined;
+		this.#lastAssistantText = undefined;
 		return { toolName: blocked.toolName, count: blocked.count };
 	}
 

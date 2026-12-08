@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { $which, getAgentDir, WhichCachePolicy, type WhichOptions } from "@reverse/utils";
-import { extractArchive } from "@reverse/utils/ar";
+import type * as Archive from "@reverse/utils/ar";
 import type { Settings } from "../config/settings";
 import { enumeratePythonRuntimes, resolveExplicitPythonRuntime } from "../eval/py/runtime";
 import { cfgPythonInterpreter } from "../eval/settings";
@@ -353,6 +353,9 @@ function buildCleanProbeEnv(env?: Record<string, string | undefined>): NodeJS.Pr
 	}
 	delete clean.PYTHONPATH;
 	delete clean.PYTHONHOME;
+	if (process.platform === "win32" && process.env.LOCALAPPDATA && !("LOCALAPPDATA" in source)) {
+		clean.LOCALAPPDATA = process.env.LOCALAPPDATA;
+	}
 	return clean;
 }
 
@@ -858,6 +861,7 @@ export async function installKaitaiCompiler(
 			return { success: false, installDir, executablePath: null, message: errMsg, error: errMsg };
 		}
 
+		const { extractArchive }: typeof Archive = require("@reverse/utils/ar");
 		await extractArchive({ bytes: dl.bytes, format: "zip" }, stageDir);
 		flattenSingleRootSubdirectory(stageDir, "bin");
 
@@ -1919,7 +1923,7 @@ export function resolveCapa(options?: CapaResolveOptions): CapaProbeResult {
 	}
 
 	const verMatch =
-		verText.match(/\bcapa\s+v?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._-]+)?)/i) ??
+		verText.match(/\bcapa(?:\.exe)?\s+v?(\d+\.\d+(?:\.\d+)?(?:-[A-Za-z0-9._-]+)?)/i) ??
 		verText.match(/^v?(\d+\.\d+\.\d+(?:-[A-Za-z0-9._-]+)?)$/m);
 	const version = verMatch?.[1] ?? null;
 	if (!version) {
@@ -2124,7 +2128,8 @@ export async function installCapa(options: CapaInstallOptions = {}): Promise<Cap
 		}
 
 		const rulesFormat = rulesDl.bytes[0] === 0x50 && rulesDl.bytes[1] === 0x4b ? "zip" : "tar.gz";
-		await extractArchive({ bytes: rulesDl.bytes, format: rulesFormat }, stageRulesDir);
+		const { extractArchive: extractRulesArchive }: typeof Archive = require("@reverse/utils/ar");
+		await extractRulesArchive({ bytes: rulesDl.bytes, format: rulesFormat }, stageRulesDir);
 		flattenSingleRootSubdirectory(stageRulesDir);
 
 		const rulesCheck = validateCapaRulesDir(stageRulesDir);
@@ -2160,7 +2165,8 @@ export async function installCapa(options: CapaInstallOptions = {}): Promise<Cap
 		const extractEngineDir = path.join(stageDir, ".engine-extract");
 		fs.mkdirSync(extractEngineDir, { recursive: true });
 		const engineFormat = engineDl.bytes[0] === 0x50 && engineDl.bytes[1] === 0x4b ? "zip" : "tar.gz";
-		await extractArchive({ bytes: engineDl.bytes, format: engineFormat }, extractEngineDir);
+		const { extractArchive: extractEngineArchive }: typeof Archive = require("@reverse/utils/ar");
+		await extractEngineArchive({ bytes: engineDl.bytes, format: engineFormat }, extractEngineDir);
 		const extractedExe = findExtractedCapaExecutable(extractEngineDir, platform);
 		if (!extractedExe) {
 			const errMsg = "Downloaded capa archive did not contain a capa executable.";

@@ -9,7 +9,7 @@ import {
 	type FridaSessionRecord,
 } from "../../src/tools/frida-session";
 import { resolveInstructionTraceTarget } from "../../src/tools/instruction-trace-session";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 
 function createStoreForTest(cwd: string, stateRoot: string): FridaSessionStore {
 	const projectKey = encodeProjectKey(cwd);

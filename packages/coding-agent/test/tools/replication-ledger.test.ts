@@ -4,11 +4,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { EvidenceStore } from "@reverse/coding-agent/evidence/store";
-import {
-	ReplicationLedgerTool,
-	ReverseWorkspaceTool,
-	type ToolSession,
-} from "@reverse/coding-agent/tools";
+import { ReplicationLedgerTool, ReverseWorkspaceTool, type ToolSession } from "@reverse/coding-agent/tools";
 import { BUILTIN_TOOL_NAMES, normalizeToolName } from "@reverse/coding-agent/tools/builtin-names";
 import { resolveTargetReverseSkills } from "@reverse/coding-agent/task/structured-subagent";
 import { removeWithRetries } from "@reverse/utils";
@@ -19,7 +15,7 @@ function createTestSession(cwd: string): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 

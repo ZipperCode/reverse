@@ -3,8 +3,8 @@ import type { Dirent, Stats } from "node:fs";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
-import { isReadableUrlPath } from "@reverse/tui/tools/read";
+import { ToolError } from "./tool-errors";
+import { isReadableUrlPath } from "./details/read";
 import { archiveFormatFromPath, openArchive, sniffArchiveFormat, type ArchiveReader } from "@reverse/utils/ar";
 import { formatBytes, prompt } from "@reverse/utils";
 import type { ToolSession } from "./index";
@@ -417,7 +417,7 @@ export class JavascriptApplicationTool implements AgentTool<
 			);
 		}
 
-		const absolutePath = resolveReadPath(requestedPath, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedPath, this.session.cwd);
 
 		let fileStat: Stats;
 		try {

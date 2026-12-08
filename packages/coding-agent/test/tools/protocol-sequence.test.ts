@@ -37,7 +37,7 @@ function session(artifacts = true): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		...(artifacts
 			? {
 					allocateOutputArtifact: async () => ({

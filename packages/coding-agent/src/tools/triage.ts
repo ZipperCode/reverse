@@ -4,7 +4,7 @@ import { stat } from "node:fs/promises";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { prompt } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
 import { throwIfAborted } from "./tool-errors";
@@ -1132,7 +1132,7 @@ export class TriageTool implements AgentTool<typeof triageSchema, TriageDetails>
 		if (requestedPath.length === 0) {
 			throw new ToolError("path or target is required");
 		}
-		const absolutePath = resolveReadPath(requestedPath, this.session.cwd);
+		const absolutePath = await resolveReadPath(requestedPath, this.session.cwd);
 		let fileStat: Stats;
 		try {
 			fileStat = await stat(absolutePath);

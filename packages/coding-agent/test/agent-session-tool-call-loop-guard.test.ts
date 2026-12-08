@@ -153,7 +153,7 @@ function reservedSelectorTask(index: number): ScriptedTurn {
 					name: `guard_probe_${index}`,
 					agent: agents[index % agents.length],
 					task: `Investigate reworded variant ${index}.`,
-					sourceSession: "/tmp/reverse-loop-guard-missing-session.jsonl",
+					model: "forbidden",
 				},
 			},
 		],
@@ -373,9 +373,9 @@ describe("AgentSession tool-call loop guard", () => {
 				name: "populated_selector",
 				agent: "reviewer",
 				task: "Do other ordinary work.",
-				sourceSession: "/tmp/another-missing-session.jsonl",
+				model: "forbidden",
 			})?.key,
-		).toBe("task.seance:reserved-source-session");
+		).toBe("task.shape:invalid-model");
 		// TaskTool renders with the concrete tui Theme while AgentTool's renderer hook is
 		// theme-agnostic; the runtime path under test never invokes renderCall.
 		const taskAgentTool = taskTool as unknown as AgentTool;
@@ -413,7 +413,7 @@ describe("AgentSession tool-call loop guard", () => {
 		);
 		expect(failedRuns).toHaveLength(5);
 		const failures = failedRuns.map(result => dispatchFailureOf(result)!);
-		expect(failures.every(failure => failure.code === "task.seance")).toBe(true);
+		expect(failures.every(failure => failure.code === "task.shape")).toBe(true);
 		expect(new Set(failures.map(failure => failure.key)).size).toBe(1);
 		expect(failedRuns.every(result => recordOf(result.details)?.executed === false)).toBe(true);
 		expect(failedRuns.every(result => recordOf(result.details)?.unexecuted === true)).toBe(true);
@@ -508,7 +508,7 @@ describe("AgentSession tool-call loop guard", () => {
 		const results = toolResultsOf(session);
 		const failedRuns = results.filter(result => !result.toolCallId.startsWith("tc-5-"));
 		const failures = failedRuns.map(result => dispatchFailureOf(result)!);
-		expect(failures.every(failure => failure.code === "task.seance")).toBe(true);
+		expect(failures.every(failure => failure.code === "task.shape")).toBe(true);
 		const warnedKey = failures[0]!.key;
 
 		const correctedResult = results.find(result => result.toolCallId === "tc-5-0");
@@ -529,5 +529,114 @@ describe("AgentSession tool-call loop guard", () => {
 		const dispatchRedirects = redirectsOf(session, "tool-call-loop-dispatch-failure");
 		expect(dispatchRedirects).toHaveLength(1);
 		expect(redirectDetailsOf(dispatchRedirects[0]!)?.key).toBe(warnedKey);
+	});
+
+	it.each([
+		{
+			scenario: "exempt tool command",
+			command: "mcp__peers_wait --json {}",
+			exempt: "mcp__peers_wait",
+			redirects: 0,
+		},
+		{ scenario: "other tool command", command: "mcp__other_tool --json {}", exempt: "mcp__peers_wait", redirects: 1 },
+		{ scenario: "reserved shell command", command: "grep -r toolCommands", exempt: "grep", redirects: 1 },
+		{ scenario: "transport exemption", command: "git status", exempt: "bash", redirects: 0 },
+	])("applies loop exemptions to $scenario", async ({ command, exempt, redirects }) => {
+		const model = createMockModel({ provider: "openai", id: "gpt-test" }).model;
+		const contexts: Context[] = [];
+		const bashTool: AgentTool = {
+			name: "bash",
+			label: "bash",
+			description: "Mock bash",
+			parameters: type({ "command?": "string" }),
+			execute: async () => ({ content: [{ type: "text" as const, text: "No new results" }] }),
+		};
+		const call = { name: "bash", arguments: { command } };
+		const agent = createScriptedAgent({
+			model,
+			contexts,
+			tools: [bashTool],
+			turns: [{ toolCalls: [call] }, { toolCalls: [call] }, { text: "Done." }],
+		});
+		const settings = Settings.isolated({
+			"todo.enabled": false,
+			"model.toolCallLoopGuard.enabled": true,
+			"model.toolCallLoopGuard.threshold": 2,
+			"model.toolCallLoopGuard.exemptTools": [exempt],
+		});
+		settings.setModelRole("default", `${model.provider}/${model.id}`);
+		session = sessionFor({ agent, settings, authStorage, cwd: tempDir.path(), tools: [bashTool] });
+		await session.prompt("go");
+		await session.waitForIdle();
+		expect(contexts).toHaveLength(3);
+		expect(session.agent.state.messages.filter(m => m.role === "toolResult")).toHaveLength(2);
+		expect(redirectsOf(session, "tool-call-loop-redirect")).toHaveLength(redirects);
+	});
+
+	it("exempts repeated vibe_wait calls by default (issue #15011)", async () => {
+		const model = createMockModel({ provider: "openai", id: "gpt-test" }).model;
+		const contexts: Context[] = [];
+		const waitTool: AgentTool = {
+			name: "vibe_wait",
+			label: "vibe_wait",
+			description: "Mock vibe_wait",
+			parameters: type({ "sessions?": "string[]", "timeout?": "number" }),
+			execute: async () => ({ content: [{ type: "text" as const, text: "Still running" }] }),
+		};
+		const call = { name: "vibe_wait", arguments: { sessions: ["worker"], timeout: 600 } };
+		const agent = createScriptedAgent({
+			model,
+			contexts,
+			tools: [waitTool],
+			turns: [{ toolCalls: [call] }, { toolCalls: [call] }, { toolCalls: [call] }, { text: "Done." }],
+		});
+		const settings = Settings.isolated({
+			"todo.enabled": false,
+			"model.toolCallLoopGuard.enabled": true,
+			"model.toolCallLoopGuard.threshold": 2,
+		});
+		settings.setModelRole("default", `${model.provider}/${model.id}`);
+		session = sessionFor({ agent, settings, authStorage, cwd: tempDir.path(), tools: [waitTool] });
+		await session.prompt("go");
+		await session.waitForIdle();
+		expect(contexts).toHaveLength(4);
+		expect(redirectsOf(session, "tool-call-loop-redirect")).toHaveLength(0);
+	});
+
+	it("redirects a streak of varied calls to tools that do not exist (issue #10876)", async () => {
+		const model = createMockModel({ provider: "openai", id: "gpt-test" }).model;
+		const contexts: Context[] = [];
+		const writeTool: AgentTool = {
+			name: "write",
+			label: "write",
+			description: "Mock write",
+			parameters: type({ "path?": "string" }),
+			execute: async () => ({ content: [{ type: "text" as const, text: "written" }] }),
+		};
+		const agent = createScriptedAgent({
+			model,
+			contexts,
+			tools: [writeTool],
+			turns: [
+				{ toolCalls: [{ name: "wri", arguments: { path: "a.txt" } }] },
+				{ toolCalls: [{ name: "ed", arguments: { path: "b.txt" } }] },
+				{ text: "Done." },
+			],
+		});
+		const settings = Settings.isolated({
+			"todo.enabled": false,
+			"model.toolCallLoopGuard.enabled": true,
+			"model.toolCallLoopGuard.threshold": 2,
+			"model.toolCallLoopGuard.exemptTools": [],
+		});
+		settings.setModelRole("default", `${model.provider}/${model.id}`);
+		session = sessionFor({ agent, settings, authStorage, cwd: tempDir.path(), tools: [writeTool] });
+		await session.prompt("go");
+		await session.waitForIdle();
+		expect(contexts).toHaveLength(3);
+		const loopRedirects = redirectsOf(session, "tool-call-loop-redirect");
+		expect(loopRedirects).toHaveLength(1);
+		expect(loopRedirects[0]!.details).toMatchObject({ kind: "unresolved_tool_call", toolName: "ed", count: 2 });
+		expect(JSON.stringify(loopRedirects[0]!.content)).toContain("tools that do not exist");
 	});
 });

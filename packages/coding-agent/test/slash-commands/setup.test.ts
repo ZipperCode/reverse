@@ -1,9 +1,107 @@
-import { describe, expect, it, vi } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn, vi } from "bun:test";
 import type { InteractiveModeContext } from "@reverse/coding-agent/modes/types";
 import { executeBuiltinSlashCommand } from "@reverse/coding-agent/slash-commands/builtin-registry";
-import { executeSafeCatalogCommand } from "../../src/cli/setup-reverse";
+import * as setupReverse from "../../src/cli/setup-reverse";
+import { executeSafeCatalogCommand, type ReverseCheckReport } from "../../src/cli/setup-reverse";
 import { SKILL_TOOL_CATALOG } from "../../src/extensibility/skill-tool-catalog";
+import { tuiSlash } from "../helpers/codingagen-29";
 
+function createMockReverseReport(): ReverseCheckReport {
+	return {
+		ok: false,
+		platform: "darwin",
+		detectedPackageManagers: ["brew"],
+		capabilities: [],
+		tools: [
+			{
+				kind: "cli",
+				id: "jadx",
+				name: "JADX",
+				category: "android",
+				description: "DEX to Java decompiler",
+				optional: true,
+				systemTool: false,
+				status: "missing",
+				foundPath: null,
+				packageManager: "brew",
+				installCommand: "brew install jadx",
+				installArgv: ["brew", "install", "jadx"],
+				riskNote: null,
+				manualUrl: "https://github.com/skylot/jadx",
+				manualInstructions: "Install JADX",
+			},
+			{
+				kind: "cli",
+				id: "apktool",
+				name: "Apktool",
+				category: "android",
+				description: "APK resource decoder",
+				optional: true,
+				systemTool: false,
+				status: "missing",
+				foundPath: null,
+				packageManager: "brew",
+				installCommand: "brew install apktool",
+				installArgv: ["brew", "install", "apktool"],
+				riskNote: null,
+				manualUrl: "https://apktool.org/",
+				manualInstructions: "Install Apktool",
+			},
+			{
+				kind: "cli",
+				id: "ida",
+				name: "IDA Pro",
+				category: "binary",
+				description: "Interactive Disassembler",
+				optional: true,
+				systemTool: false,
+				status: "missing",
+				foundPath: null,
+				packageManager: null,
+				installCommand: null,
+				installArgv: null,
+				riskNote: null,
+				manualUrl: "https://hex-rays.com/ida-pro",
+				manualInstructions: "Commercial software. Install manually.",
+			},
+		],
+		services: [
+			{
+				kind: "mcp",
+				id: "r2mcp",
+				name: "radare2 MCP",
+				category: "binary",
+				description: "radare2 MCP server",
+				optional: true,
+				license: "MIT",
+				serverName: "r2mcp",
+				transport: "stdio",
+				startCommand: "r2mcp",
+				configPath: "/tmp/mcp.json",
+				configPaths: { project: "/tmp/.reverse/mcp.json", user: "/tmp/agent/mcp.json" },
+				configSnippet: { command: "r2mcp", args: [] },
+				prerequisites: [],
+				missingPrerequisites: ["radare2"],
+				prerequisitesReady: false,
+				ready: false,
+				configured: false,
+				configuredScopes: [],
+				enabled: null,
+				connection: "unknown",
+				status: "missing",
+				packageManager: null,
+				installCommand: null,
+				installArgv: null,
+				riskNote: "",
+				manualUrl: "",
+				manualInstructions: "Configure radare2 MCP",
+				usage: { canonical: "r2mcp", whenToUse: "Interactive disassembly via MCP", examples: [] },
+			},
+		],
+		missingRequired: [],
+		missingOptional: ["jadx", "apktool", "ida"],
+	};
+}
 function createRuntime() {
 	const showProviderSetup = vi.fn(async () => {});
 	const showCustomProviderWizard = vi.fn(async () => {});
@@ -18,7 +116,11 @@ function createRuntime() {
 		setText,
 		runtime: {
 			ctx: {
-				editor: { setText } as unknown as InteractiveModeContext["editor"],
+				composer: {
+					setText,
+					clearDraft: vi.fn(),
+					addToHistory: vi.fn(),
+				} as unknown as InteractiveModeContext["composer"],
 				showProviderSetup,
 				showCustomProviderWizard,
 				showCommandReport,
@@ -72,7 +174,11 @@ function createInteractiveRuntime(options?: {
 	});
 
 	const ctx = {
-		editor: { setText } as unknown as InteractiveModeContext["editor"],
+		composer: {
+			setText,
+			clearDraft: vi.fn(),
+			addToHistory: vi.fn(),
+		} as unknown as InteractiveModeContext["composer"],
 		isTTY: true,
 		showProviderSetup,
 		showCustomProviderWizard,
@@ -103,14 +209,19 @@ function createInteractiveRuntime(options?: {
 }
 
 describe("/setup slash command", () => {
-	it("opens provider setup for /setup", async () => {
-		const harness = createRuntime();
+	beforeEach(() => {
+		spyOn(setupReverse, "checkReverseTools").mockImplementation(() => createMockReverseReport());
+	});
 
-		const handled = await executeBuiltinSlashCommand("/setup", harness.runtime);
-
-		expect(handled).toBe(true);
-		expect(harness.showProviderSetup).toHaveBeenCalledTimes(1);
-		expect(harness.setText).toHaveBeenCalledWith("");
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+	it.each(["/setup", "/setup providers", "/providers"])("opens provider setup for %j", async input => {
+		const h = tuiSlash({ showProviderSetup: vi.fn(async () => {}) });
+		expect(await h.run(input)).toBe(true);
+		expect(h.showProviderSetup).toHaveBeenCalledTimes(1);
+		expect(h.showWarning).not.toHaveBeenCalled();
+		expect(h.composer.setText).toHaveBeenCalledWith("");
 	});
 
 	it("opens provider setup for /setup providers", async () => {
@@ -304,7 +415,7 @@ describe("/setup slash command", () => {
 
 	it("supports category filtering in the interactive selector", async () => {
 		const harness = createInteractiveRuntime({
-			selectorChoices: ["○ Filter: Missing only (0)", "← Exit"],
+			selectorChoices: ["Filter: Missing only", "← Exit"],
 		});
 
 		const handled = await executeBuiltinSlashCommand("/setup reverse", harness.runtime);

@@ -4,7 +4,7 @@ import * as path from "node:path";
 import * as zlib from "node:zlib";
 import type { AgentTool, AgentToolContext, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { formatBytes } from "@reverse/utils";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -623,7 +623,7 @@ export class BinaryMetadataInspectTool implements AgentTool<
 	): Promise<AgentToolResult<BinaryMetadataInspectDetails> & { details: BinaryMetadataInspectDetails }> {
 		throwIfAborted(signal);
 
-		const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+		const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 		let fileStat: Stats;
 		try {
 			fileStat = await fs.stat(resolvedPath);

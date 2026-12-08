@@ -228,7 +228,7 @@ export async function exportWorkflowToWorkspace(options: ExportToWorkspaceOption
 					if (isScript) scriptsCopiedCount++;
 					else dumpsCopiedCount++;
 
-					const lowerRef = ref.toLowerCase();
+					const lowerRef = path.basename(ref).toLowerCase();
 					const isTargetRef = resolvedArtifactPath === resolvedTargetPath;
 					const isLinkedToEvidence =
 						(step.evidence_ids && step.evidence_ids.length > 0) ||
@@ -738,12 +738,13 @@ export async function cleanWorkspace(options: CleanWorkspaceOptions): Promise<Cl
 
 	// 10. Classify artifacts and select candidate paths
 	const allowedSubdirs = removeDumpsOnly ? ["dumps"] : ["dumps", "scripts"];
-	const manifestFilePaths = new Set(manifest.files.map(f => f.path));
+	const toPosix = (p: string) => p.replaceAll("\\", "/");
+	const manifestFilePaths = new Set(manifest.files.map(f => toPosix(f.path)));
 
 	// Normalize experimentalTargets filter if provided
 	const filterTargets =
 		experimentalTargets && experimentalTargets.length > 0
-			? new Set(experimentalTargets.map(t => path.normalize(t.trim())))
+			? new Set(experimentalTargets.map(t => toPosix(path.normalize(t.trim()))))
 			: null;
 
 	// Track protected vs experimental candidate paths
@@ -754,8 +755,8 @@ export async function cleanWorkspace(options: CleanWorkspaceOptions): Promise<Cl
 	for (const art of manifest.artifacts) {
 		if (art.copied !== true || !art.destination_path) continue;
 
-		const normDest = path.normalize(art.destination_path);
-		if (normDest.startsWith("..") || path.isAbsolute(normDest)) continue;
+		const normDest = toPosix(path.normalize(art.destination_path));
+		if (normDest.startsWith("..") || path.isAbsolute(art.destination_path)) continue;
 
 		// Explicit classification check:
 		// Protected classes: "baseline", "original", "evidence", "rollback", "userfile".
@@ -767,7 +768,7 @@ export async function cleanWorkspace(options: CleanWorkspaceOptions): Promise<Cl
 			protectedFilePaths.add(normDest);
 		}
 
-		const parts = normDest.split(path.sep);
+		const parts = normDest.split("/");
 		const topDir = parts[0];
 		if (!allowedSubdirs.includes(topDir)) continue;
 		if (removeDumpsOnly && art.kind !== "dump") continue;
@@ -802,7 +803,7 @@ export async function cleanWorkspace(options: CleanWorkspaceOptions): Promise<Cl
 	const safeCandidatePaths: string[] = [];
 	for (const cand of Array.from(new Set(candidatePaths))) {
 		const hasProtectedDescendant = Array.from(protectedFilePaths).some(
-			prot => !allowProtectedDeletion && (prot === cand || prot.startsWith(cand + path.sep)),
+			prot => !allowProtectedDeletion && (prot === cand || prot.startsWith(`${cand}/`)),
 		);
 		if (hasProtectedDescendant && protectedFilePaths.has(cand)) {
 			continue;

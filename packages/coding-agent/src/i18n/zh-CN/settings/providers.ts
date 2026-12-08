@@ -381,4 +381,69 @@ export const providersSettingsZhCN: Record<string, SettingTranslation> = {
 		description:
 			"遇到速率限制时，对于思考块由失败模型签名的轮次，不再阻断 retry.fallbackChains 的推进。关闭时（默认），此类轮次会继续重试受限模型直至耗尽 retry.maxRetries，然后才进入回退链。",
 	},
+	"auth.unpausedProviders": {
+		label: "解除暂停的提供商",
+		description:
+			"重新启用被暂停的提供商：登录、令牌刷新与已存凭据恢复工作。每次暂停均写明了你所承担的账号风险。项目设置无法修改此项",
+	},
+	"codexResets.expirySalvage": {
+		label: "Codex 重置额度临期抢救",
+		description:
+			"即使当前没有对话窗口耗尽，也消耗即将过期的已保存 Codex 重置额度（完整重置会放弃剩余每周配额并重启窗口）。关闭时仅在账号耗尽被阻断时自动兑换，过期额度将自然失效（包括最后 5 分钟机会）。",
+	},
+	"live.apiKey": {
+		label: "Live 端点 API 密钥",
+		description: "仅发送到 Live 端点的 Bearer 密钥：支持字面量、环境变量名或 !命令",
+	},
+	"live.endpoint": {
+		label: "Live 端点地址",
+		description:
+			"用于实时语音的 OpenAI Realtime WebRTC 兼容服务器基础 URL（例如 http://127.0.0.1:8080/v1），替代 Codex；留空则使用 Codex",
+	},
+	"providers.cacheWarmingCompactPercent": {
+		label: "缓存桥接压缩百分比",
+		description:
+			"长耗时工具调用可使用压缩进行缓存桥接前，提示词需达到的上下文窗口占比；取此项与 token 上限中的较小值",
+		options: {
+			"40": { label: "40%" },
+			"50": { label: "50%" },
+			"60": { label: "60%" },
+			"70": { label: "70%" },
+			"80": { label: "80%" },
+		},
+	},
+	"providers.cacheWarmingCompactTokens": {
+		label: "缓存桥接压缩 Token 数",
+		description: "长耗时工具调用可使用压缩进行缓存桥接的提示词 token 阈值；取此项与窗口百分比中的较小值",
+		options: {
+			"50000": { label: "50K tokens" },
+			"100000": { label: "100K tokens" },
+			"150000": { label: "150K tokens" },
+			"200000": { label: "200K tokens" },
+			"300000": { label: "300K tokens" },
+		},
+	},
+	"providers.cacheWarmingStrategy": {
+		label: "缓存预热策略",
+		description: "当保活刷新不再划算时如何桥接长耗时工具调用：在缓存过期前压缩历史，或任其过期",
+		options: {
+			auto: { label: "自动", description: "在刷新开销低于重算成本时持续刷新，随后对大提示压缩或任其过期" },
+			keepalive: { label: "仅保活", description: "从不压缩；持续刷新直到不再划算" },
+			compact: { label: "立即压缩", description: "提示达到桥接压缩阈值后在首个决策点立即压缩" },
+		},
+	},
+	"providers.openaiResponsesWebsockets": {
+		label: "OpenAI Responses WebSocket",
+		description: "为目录支持的标准 Responses 模型启用 WebSocket；模型或请求显式设为 false 时禁用",
+	},
+	"providers.webKeyless": {
+		label: "免密钥 Web 服务",
+		description:
+			"允许网页搜索与 URL 读取在无个人凭据时使用第三方服务：免密钥 Parallel、Exa、Firecrawl、Keenable、Perplexity、Jina reader 及抓取引擎。关闭时仅运行你已配置的服务。",
+	},
+	"speech.cloud": {
+		label: "云端语音合成",
+		description:
+			"通过 modelRoles.speech 及其回退链中配置的云端语音模型（openai-speech/xai-tts）合成语音，将每段朗读文本发送至对应端点。关闭则保留在本地 Phonon 上合成",
+	},
 };

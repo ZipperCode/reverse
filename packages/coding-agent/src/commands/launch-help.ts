@@ -1,18 +1,17 @@
 import { Args, type CommandMetadata, type FlagDescriptor, Flags } from "@reverse/utils/cli";
 import { APP_NAME, CONFIG_DIR_NAME } from "@reverse/utils/dirs";
-import { formatKeyHint } from "@reverse/tui/key-hint-format";
-import { CLI_THINKING_LEVELS } from "@reverse/tui/thinking";
-import type * as PersistedLocale from "../config/persisted-locale";
-import { SERVICE_TIER_OPENAI_VALUES } from "../config/service-tier";
+import { getCachedEffectiveLocale } from "@reverse/utils/i18n";
 import { CLI_TRANSLATIONS_ZH_CN } from "../i18n/zh-CN/cli";
+import { formatKey, keyHintPlatform } from "@reverse/tui/theme/keys";
+import { CLI_THINKING_LEVELS } from "../thinking/cli-levels";
+import { SERVICE_TIER_OPENAI_VALUES } from "../config/service-tier";
+import { PREPAINT_MODES } from "../cli/prepaint";
 
 function localizedFlag<T extends FlagDescriptor>(flag: T, key: string): T {
 	const fallback = flag.description ?? "";
 	return Object.defineProperty(flag, "description", {
 		get() {
-			// 延后读取配置，避免启动阶段帮助元数据提前拉起默认 profile 环境。
-			const { getEffectiveLocale }: typeof PersistedLocale = require("../config/persisted-locale");
-			return getEffectiveLocale() === "zh-CN" ? (CLI_TRANSLATIONS_ZH_CN[key] ?? fallback) : fallback;
+			return getCachedEffectiveLocale() === "zh-CN" ? (CLI_TRANSLATIONS_ZH_CN[key] ?? fallback) : fallback;
 		},
 		enumerable: true,
 		configurable: true,
@@ -36,6 +35,9 @@ export const launchHelp = {
 		smol: Flags.string({ description: "Smol/fast model for lightweight tasks (or REVERSE_SMOL_MODEL env)" }),
 		slow: Flags.string({ description: "Slow/reasoning model for thorough analysis (or REVERSE_SLOW_MODEL env)" }),
 		plan: Flags.string({ description: "Plan model for architectural planning (or REVERSE_PLAN_MODEL env)" }),
+		preset: Flags.string({
+			description: "Start on a saved model preset (its role models and default thinking level)",
+		}),
 		goal: Flags.string({
 			description:
 				"Start fresh in goal mode (interactive only; bypasses autoResume; no positional prompt, startup plan mode, or explicit resume)",
@@ -57,7 +59,7 @@ export const launchHelp = {
 		"api-key": Flags.string({ description: "API key (defaults to env vars)" }),
 		"system-prompt": Flags.string({ description: "System prompt (default: coding assistant prompt)" }),
 		"system-prompt-template": Flags.string({
-			description: "Handlebars system prompt template (mutually exclusive with --system-prompt)",
+			description: "System prompt template (mutually exclusive with --system-prompt)",
 		}),
 		"append-system-prompt": Flags.string({ description: "Append text or file contents to the system prompt" }),
 		"allow-home": Flags.boolean({ description: "Allow starting in ~ without auto-switching to a temp dir" }),
@@ -65,7 +67,7 @@ export const launchHelp = {
 		alias: Flags.string({ description: "Create a shell shortcut for the selected profile and exit" }),
 		cwd: Flags.string({ description: "Directory to start in (overrides the launch cwd)" }),
 		mode: Flags.string({
-			description: "Output mode: text (default), json, rpc, or rpc-ui",
+			description: "Output mode: text (default), json, rpc, acp, or rpc-ui",
 			options: ["text", "json", "rpc", "acp", "rpc-ui"],
 		}),
 		config: Flags.string({
@@ -87,11 +89,24 @@ export const launchHelp = {
 		"from-codex": Flags.boolean({ description: `Import a Codex session into ${APP_NAME}` }),
 		"session-dir": Flags.string({ description: "Directory for session storage and lookup" }),
 		"no-session": Flags.boolean({ description: "Don't save session (ephemeral)" }),
-		models: Flags.string({ description: `Comma-separated model patterns for ${formatKeyHint("ctrl+p")} cycling` }),
-		"no-tools": Flags.boolean({ description: "Disable all built-in tools" }),
+		models: Flags.string({
+			description: `Comma-separated model patterns for ${formatKey("ctrl+p", { preset: "ascii", platform: keyHintPlatform() })} cycling`,
+		}),
+		"no-tools": Flags.boolean({
+			description:
+				"Allow only the built-in tools named in --tools; load no MCP, LSP, extensions, custom tools or memory",
+		}),
+		"no-judge": Flags.boolean({ description: "Restrict judge calls to the active model's provider" }),
+		"no-spotlight": Flags.boolean({ description: "Restrict Spotlight calls to the active model's provider" }),
+		offline: Flags.boolean({
+			description: "Restrict auxiliary services to the active model's provider (not a network firewall)",
+		}),
 		"no-lsp": Flags.boolean({ description: "Disable LSP tools, formatting, and diagnostics" }),
 		"no-pty": Flags.boolean({ description: "Disable PTY-based interactive bash execution" }),
-		tools: Flags.string({ description: "Comma-separated list of tools to enable (default: all)" }),
+		tools: Flags.string({
+			description:
+				"Comma-separated built-in or extension tool names to enable (default: tools enabled in settings; see Built-in Tools)",
+		}),
 		thinking: Flags.string({
 			description: `Set thinking level: ${CLI_THINKING_LEVELS.join(", ")}`,
 			options: [...CLI_THINKING_LEVELS],
@@ -109,7 +124,7 @@ export const launchHelp = {
 		"wait-async": localizedFlag(
 			Flags.boolean({
 				description:
-					"Print mode: before exiting, wait for this run's background jobs and wake the session with each result (async.printWake); no time limit unless --max-time is set",
+					"Print mode: before exiting, wait for this run's background jobs and wake the session with each result, even when async.printWake is off; no time limit unless --max-time is set",
 			}),
 			"cli.launch.flag.wait-async",
 		),
@@ -135,6 +150,23 @@ export const launchHelp = {
 		),
 		export: Flags.string({ description: "Export session file to HTML and exit" }),
 		"no-title": Flags.boolean({ description: "Disable title auto-generation" }),
+		"spinner-interval": Flags.string({
+			description:
+				"Milliseconds between spinner frames (default 80, terminal title 250; 0 = static). Overrides tui.spinnerInterval and REVERSE_SPINNER_INTERVAL for this run",
+		}),
+		"max-fps": Flags.string({
+			description:
+				"Repaint ceiling in frames per second (default 30; 1-120); keystroke echo keeps 30 fps. Overrides tui.maxFps and REVERSE_MAX_FPS for this run",
+		}),
+		motion: Flags.string({
+			description:
+				"Animation preset: full (default), reduced (250 ms spinners, no shimmer or blink), or none (static). Overrides tui.motion and REVERSE_MOTION for this run",
+		}),
+		prepaint: Flags.string({
+			description:
+				"Draw the composer before startup finishes: on (default; skipped when other flags or a --config overlay would change that frame), off, or force",
+			options: [...PREPAINT_MODES],
+		}),
 		"no-ui": Flags.boolean({
 			description: "With --mode rpc or rpc-ui: run extensions headless (rpc-ui tool UI remains enabled)",
 		}),
@@ -172,6 +204,7 @@ export const launchHelp = {
 		`# Pick a session back up after a crash, subagents included\n  ${APP_NAME} --restore ~/${CONFIG_DIR_NAME}/agent/sessions/--path--/session.jsonl`,
 		`# Create a shell shortcut for a work profile\n  ${APP_NAME} --profile work --alias ${APP_NAME}-work`,
 		`# Use different model (fuzzy matching)\n  ${APP_NAME} --model opus "Help me refactor this code"`,
+		`# Start on a saved model preset\n  ${APP_NAME} --preset deep "Help me refactor this code"`,
 		`# Limit model cycling to specific models\n  ${APP_NAME} --models claude-sonnet,claude-haiku,gpt-4o`,
 		`# Export a session file to HTML\n  ${APP_NAME} --export ~/${CONFIG_DIR_NAME}/agent/sessions/--path--/session.jsonl`,
 	],

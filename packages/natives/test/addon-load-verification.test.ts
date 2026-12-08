@@ -1,95 +1,46 @@
 /**
- * Regression for a native build that installs an addon the host loader cannot
- * load. Ensures that an addon binary produced by the native build can be
- * successfully loaded by process.dlopen on the host platform, with version
- * verification and timeout protection against deadlocks.
+ * `scripts/bazel-natives.ts` installed whatever the backend produced without checking that the host loader
+ * accepts it, so an unloadable addon (macOS 26 → 27: `mis-aligned LINKEDIT string pool`) surfaced far away as
+ * a bare `Failed to load pi_natives native addon`. `verifyHostAddonLoads` fails the build instead.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { copyFile, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import * as fs from "node:fs/promises";
+import * as path from "node:path";
+import {
+	ADDON_LOAD_FAILURE_EXPLANATION,
+	type HostInfo,
+	hostProbeFilename,
+	resolveTargetMembers,
+	verifyHostAddonLoads,
+} from "../../../scripts/bazel-natives";
 import { detectHostAvx2Support, resolveLocalHostAddon } from "../../../scripts/host-detect";
 import { hasVersionStampSlot, stampNativeVersion } from "../../../scripts/stamp-native-version";
+import { failureOf, useTempDirs } from "./helpers/tnatives1";
 
-export const ADDON_LOAD_FAILURE_EXPLANATION =
-	"The build emitted an addon binary the host platform cannot load.\n" +
-	"Check for dynamic linking against unavailable libraries, Mach-O/ELF alignment,\n" +
-	"or target architecture mismatches.";
-
-export async function verifyHostAddonLoads(
-	destPath: string,
-	timeoutMs: number = 10_000,
-	expectedVersion?: string,
-): Promise<void> {
-	const versionCheck =
-		expectedVersion === undefined
-			? ""
-			: `const reported = typeof m.exports.__piNativesBuildVersion === "function" ? m.exports.__piNativesBuildVersion() : undefined; ` +
-				`if (reported !== ${JSON.stringify(expectedVersion)}) { console.error("addon reports build version " + JSON.stringify(reported) + ", expected " + ${JSON.stringify(JSON.stringify(expectedVersion))}); process.exit(1); }`;
-	const probe =
-		`const m = { exports: {} }; try { process.dlopen(m, ${JSON.stringify(destPath)}); } ` +
-		"catch (error) { console.error(error && error.message ? error.message : String(error)); process.exit(1); } " +
-		versionCheck;
-	const proc = Bun.spawn([process.execPath, "-e", probe], { stdout: "ignore", stderr: "pipe" });
-	let timedOut = false;
-	const timer = setTimeout(() => {
-		timedOut = true;
-		proc.kill("SIGKILL");
-	}, timeoutMs);
-	let exitCode: number;
-	let stderr: string;
-	try {
-		[exitCode, stderr] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
-	} finally {
-		clearTimeout(timer);
-	}
-	const header = `built addon ${path.basename(destPath)} cannot be loaded on this host (${process.platform}-${process.arch})`;
-	if (timedOut) {
-		throw new Error(
-			`${header}: loading did not finish within ${timeoutMs / 1000}s.\n${ADDON_LOAD_FAILURE_EXPLANATION}`,
-		);
-	}
-	if (exitCode === 0) return;
-	throw new Error(`${header}:\n${stderr.trim()}\n${ADDON_LOAD_FAILURE_EXPLANATION}`);
-}
-
-// x64 addon filenames carry an ISA suffix (-modern/-baseline), so the name must
-// come from the same resolver the build uses, not `${platform}-${arch}`.
+// x64 filenames carry an ISA suffix, so the name comes from the build's own resolver.
 const hostAddon = path.join(
 	import.meta.dir,
-	"..",
-	"native",
+	"../native",
 	resolveLocalHostAddon({ platform: process.platform, arch: process.arch, avx2: detectHostAvx2Support() }).filename,
 );
-
-async function failureOf(operation: Promise<void>): Promise<unknown> {
-	return operation.then(
-		() => undefined,
-		(error: unknown) => error,
-	);
-}
+const tempDir = useTempDirs();
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 describe("verifyHostAddonLoads", () => {
 	test("rejects an installed addon the host loader refuses, naming the file and the loader message", async () => {
-		const directory = await mkdtemp(path.join(tmpdir(), "reverse-addon-load-"));
-		const addon = path.join(directory, `pi_natives.${process.platform}-${process.arch}.node`);
-		// Not a shared library: any host loader refuses it, which is the whole
-		// class this guard exists for — bytes that install fine and load never.
-		await writeFile(addon, "this is not a shared library\n");
+		const addon = path.join(tempDir("reverse-addon-load-"), `pi_natives.${process.platform}-${process.arch}.node`);
+		await Bun.write(addon, "this is not a shared library\n");
 
-		try {
-			const failure = await failureOf(verifyHostAddonLoads(addon));
+		const failure = await failureOf(verifyHostAddonLoads(addon));
 
-			expect(failure).toBeInstanceOf(Error);
-			const message = failure instanceof Error ? failure.message : String(failure);
-			expect(message).toContain(path.basename(addon));
-			expect(message).toContain(`${process.platform}-${process.arch}`);
-			const loaderOutput = message.split("\n").slice(1).join("\n").replace(ADDON_LOAD_FAILURE_EXPLANATION, "");
-			expect(loaderOutput.trim()).not.toBe("");
-		} finally {
-			await rm(directory, { recursive: true, force: true });
-		}
+		expect(failure).toBeInstanceOf(Error);
+		const message = messageOf(failure);
+		expect(message).toContain(path.basename(addon));
+		expect(message).toContain(`${process.platform}-${process.arch}`);
+		// Besides the header and closing sentence, the message is the loader's own output.
+		const loaderOutput = message.split("\n").slice(1).join("\n").replace(ADDON_LOAD_FAILURE_EXPLANATION, "");
+		expect(loaderOutput.trim()).not.toBe("");
 	});
 
 	test("accepts the addon this checkout actually loads", async () => {
@@ -97,45 +48,68 @@ describe("verifyHostAddonLoads", () => {
 		expect(await failureOf(verifyHostAddonLoads(hostAddon))).toBeUndefined();
 	});
 
-	// The compiled addon, not the Rust source, is the contract: a slot the stamp
-	// tool can find and the addon then reports back. Skipped while the checkout
-	// only has a prebuilt addon from before the stamp slot existed.
-	test("requires the loaded addon to report the version stamped into it", async () => {
-		expect(existsSync(hostAddon)).toBe(true);
-		expect(hasVersionStampSlot(readFileSync(hostAddon))).toBe(true);
-		const directory = await mkdtemp(path.join(tmpdir(), "reverse-addon-load-"));
-		const addon = path.join(directory, path.basename(hostAddon));
-		try {
-			await copyFile(hostAddon, addon);
+	// Skipped while the checkout only has a prebuilt addon from before the stamp slot existed.
+	test.skipIf(!existsSync(hostAddon) || !hasVersionStampSlot(readFileSync(hostAddon)))(
+		"requires the loaded addon to report the version stamped into it",
+		async () => {
+			const addon = path.join(tempDir("reverse-addon-load-"), path.basename(hostAddon));
+			await fs.copyFile(hostAddon, addon);
 			await stampNativeVersion(addon, "0.0.0-probe");
 
 			expect(await failureOf(verifyHostAddonLoads(addon, undefined, "0.0.0-probe"))).toBeUndefined();
-			const mismatch = await failureOf(verifyHostAddonLoads(addon, undefined, "9.9.9"));
-			expect(mismatch instanceof Error ? mismatch.message : "").toContain(
+			expect(messageOf(await failureOf(verifyHostAddonLoads(addon, undefined, "9.9.9")))).toContain(
 				'addon reports build version "0.0.0-probe", expected "9.9.9"',
 			);
-		} finally {
-			await rm(directory, { recursive: true, force: true });
-		}
-	});
+		},
+	);
 
-	// A FIFO with no writer blocks the loader's open() forever: a stand-in for
-	// an addon whose init hangs. Windows has no FIFOs.
+	// A FIFO with no writer blocks the loader's open() forever, like an addon whose init hangs.
 	test.skipIf(process.platform === "win32")(
 		"fails a load that never finishes instead of hanging the build",
 		async () => {
-			const directory = await mkdtemp(path.join(tmpdir(), "reverse-addon-load-"));
-			const addon = path.join(directory, "pi_natives.hang.node");
+			const addon = path.join(tempDir("reverse-addon-load-"), "pi_natives.hang.node");
 			expect(Bun.spawnSync(["mkfifo", addon]).exitCode).toBe(0);
-
-			try {
-				const failure = await failureOf(verifyHostAddonLoads(addon, 500));
-
-				expect(failure).toBeInstanceOf(Error);
-				expect(failure instanceof Error ? failure.message : "").toContain("did not finish within 0.5s");
-			} finally {
-				await rm(directory, { recursive: true, force: true });
-			}
+			const failure = await failureOf(verifyHostAddonLoads(addon, 500));
+			expect(failure).toBeInstanceOf(Error);
+			expect(messageOf(failure)).toContain("did not finish within 0.5s");
 		},
 	);
+});
+
+describe("hostProbeFilename", () => {
+	const host = (platform: string, arch: string, avx2 = false, musl = false): HostInfo => ({
+		platform,
+		arch,
+		avx2,
+		musl,
+	});
+	const glibcArm64 = host("linux", "arm64");
+	const glibcX64Baseline = host("linux", "x64");
+	const muslArm64 = host("linux", "arm64", false, true);
+	const windowsArm64 = host("win32", "arm64");
+
+	test.each([
+		// The release matrix installs musl targets on a glibc runner under the host target's own filename;
+		// dlopening a musl image on glibc fails and would fail a valid release.
+		["a musl addon on a glibc host", ["linux-musl-arm64"], glibcArm64, null],
+		["a musl x64 addon on a glibc host", ["linux-musl-x64-baseline"], glibcX64Baseline, null],
+		["the musl addon on a musl host", ["linux-musl-arm64"], muslArm64, "pi_natives.linux-arm64.node"],
+		["the gnu addon on a musl host", ["linux-arm64"], muslArm64, null],
+		["win32-arm64 on a Windows ARM64 host", ["win32-arm64"], windowsArm64, "pi_natives.win32-arm64.node"],
+		["win32-x64 on a Windows ARM64 host", ["win32-x64-baseline"], windowsArm64, null],
+		["the host's own target", ["linux-arm64"], glibcArm64, "pi_natives.linux-arm64.node"],
+		["the host target requested as `host`", ["host"], glibcArm64, "pi_natives.linux-arm64.node"],
+		["a baseline target", ["linux-x64-baseline"], glibcX64Baseline, "pi_natives.linux-x64-baseline.node"],
+		["cross-compiled targets", ["win32-x64-baseline", "darwin-arm64"], glibcArm64, null],
+		["an ISA the host cannot run", ["linux-x64-modern"], glibcX64Baseline, null],
+	])("%s probes %p", (_label, targets, info, expected) => {
+		expect(hostProbeFilename(targets, info)).toBe(expected);
+	});
+
+	test("resolves `host` to the addon the host's Bun can load", () => {
+		// A musl Bun cannot load a gnu addon, and there is no modern musl addon.
+		expect(resolveTargetMembers(["host"], host("linux", "x64", true, true))).toEqual(["linux-musl-x64-baseline"]);
+		expect(resolveTargetMembers(["host"], muslArm64)).toEqual(["linux-musl-arm64"]);
+		expect(resolveTargetMembers(["host"], windowsArm64)).toEqual(["win32-arm64"]);
+	});
 });

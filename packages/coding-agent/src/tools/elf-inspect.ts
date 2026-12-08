@@ -13,7 +13,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentTool, AgentToolResult, AgentToolUpdateCallback, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { prompt } from "@reverse/utils";
 import elfInspectDescription from "../prompts/tools/elf-inspect.md" with { type: "text" };
 import {
@@ -577,7 +577,7 @@ export class ElfInspectTool implements AgentTool<typeof elfInspectSchema, ElfIns
 			throw new ToolError("Parameter 'path' is required for action 'query'");
 		}
 
-		const resolvedPath = resolveReadPath(params.path, this.session.cwd);
+		const resolvedPath = await resolveReadPath(params.path, this.session.cwd);
 		let fileSize = 0;
 		try {
 			const st = await fs.stat(resolvedPath);
@@ -840,7 +840,7 @@ export class ElfInspectTool implements AgentTool<typeof elfInspectSchema, ElfIns
 			throw new ToolError("Parameter 'dump_path' is required for action 'repair'");
 		}
 
-		const resolvedDumpPath = resolveReadPath(params.dump_path, this.session.cwd);
+		const resolvedDumpPath = await resolveReadPath(params.dump_path, this.session.cwd);
 		const dumpMeta = await getFileMetadata(resolvedDumpPath);
 		if (!dumpMeta) {
 			throw new ToolError(`Dump file not accessible or empty: ${resolvedDumpPath}`);

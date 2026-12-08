@@ -1,4 +1,4 @@
-import { type DebugToolDetails, formatLocation, formatSessionSnapshot } from "@reverse/tui/tools/debug";
+import { type DebugToolDetails, formatLocation, formatSessionSnapshot } from "./details/debug";
 import * as fs from "node:fs/promises";
 import { type } from "@reverse/reversetype";
 import type {
@@ -10,32 +10,27 @@ import type {
 } from "@reverse/agent";
 import type { ToolExample } from "@reverse/ai";
 import { isEnoent, prompt } from "@reverse/utils";
-import {
-	type DapBreakpointRecord,
-	type DapCapabilities,
-	type DapContinueOutcome,
-	type DapDataBreakpointInfoResponse,
-	type DapDataBreakpointRecord,
-	type DapDisassembledInstruction,
-	type DapEvaluateArguments,
-	type DapEvaluateResponse,
-	type DapFunctionBreakpointRecord,
-	type DapInstructionBreakpointRecord,
-	type DapModule,
-	type DapResolvedAdapter,
-	type DapScope,
-	type DapSessionSummary,
-	type DapSource,
-	type DapStackFrame,
-	type DapThread,
-	type DapVariable,
-	dapSessionManager,
-	getAdapterConfigs,
-	getAvailableAdapters,
-	type LaunchProgramKind,
-	resolveLaunchOverrides,
-	selectAttachAdapter,
-	selectLaunchAdapter,
+import type {
+	DapBreakpointRecord,
+	DapCapabilities,
+	DapContinueOutcome,
+	DapDataBreakpointInfoResponse,
+	DapDataBreakpointRecord,
+	DapDisassembledInstruction,
+	DapEvaluateArguments,
+	DapEvaluateResponse,
+	DapFunctionBreakpointRecord,
+	DapInstructionBreakpointRecord,
+	DapModule,
+	DapResolvedAdapter,
+	DapScope,
+	DapSessionManager,
+	DapSessionSummary,
+	DapSource,
+	DapStackFrame,
+	DapThread,
+	DapVariable,
+	LaunchProgramKind,
 } from "../dap";
 import { type UniversalDynamicEvent, dynamicEventToFactInput } from "../reverse-runtime-session/dynamic-events";
 import {
@@ -47,10 +42,11 @@ import {
 import debugDescription from "../prompts/tools/debug.md" with { type: "text" };
 import type { ToolSession } from ".";
 import { truncateForPrompt } from "./approval";
-import type { OutputMeta } from "@reverse/tui/tools/output-meta";
+import type { OutputMeta } from "./output-meta-format";
 import { formatPathRelativeToCwd, resolveToCwd } from "./path-utils";
-import { replaceTabs, shortenPath, TRUNCATE_LENGTHS, truncateToWidth } from "@reverse/tui/render/render-utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { replaceTabs, truncateToWidth } from "../utils/text-width";
+import { shortenPath, TRUNCATE_LENGTHS } from "../utils/render-utils";
+import { ToolError } from "./tool-errors";
 import { toolResult } from "./tool-result";
 import { clampTimeout } from "./tool-timeouts";
 
@@ -475,8 +471,8 @@ function buildOutcomeText(outcome: DapContinueOutcome, timeoutSec: number, verb:
 	return lines.join("\n");
 }
 
-function getConfiguredAdapters(cwd: string): string {
-	const adapters = getAvailableAdapters(cwd).map(adapter => adapter.name);
+function getConfiguredAdapters(available: readonly DapResolvedAdapter[]): string {
+	const adapters = available.map(adapter => adapter.name);
 	const names = adapters.length > 0 ? adapters.join(", ") : "none";
 	return truncateToWidth(replaceTabs(names), TRUNCATE_LENGTHS.LONG);
 }
@@ -496,7 +492,12 @@ const ADAPTER_CANONICAL_COMMANDS: Readonly<Record<string, string>> = {
 	"js-debug-adapter": "js-debug-adapter",
 };
 
-function formatAdapterUnavailable(adapterName: string, command: string, cwd: string): string {
+function formatAdapterUnavailable(
+	adapterName: string,
+	command: string,
+	cwd: string,
+	getAvailableAdapters: (cwd: string) => DapResolvedAdapter[],
+): string {
 	const displayName = truncateToWidth(replaceTabs(adapterName), TRUNCATE_LENGTHS.SHORT);
 	const canonicalCommand = ADAPTER_CANONICAL_COMMANDS[adapterName] ?? adapterName;
 	if (command !== canonicalCommand) {
@@ -505,7 +506,7 @@ function formatAdapterUnavailable(adapterName: string, command: string, cwd: str
 	}
 	return (
 		ADAPTER_UNAVAILABLE_MESSAGES[adapterName] ??
-		`adapter '${displayName}' is not available. Installed adapters: ${getConfiguredAdapters(cwd)}`
+		`adapter '${displayName}' is not available. Installed adapters: ${getConfiguredAdapters(getAvailableAdapters(cwd))}`
 	);
 }
 
@@ -531,7 +532,7 @@ function validateLaunchProgram(
 	);
 }
 
-function getActiveSessionSnapshot(): DapSessionSummary {
+function getActiveSessionSnapshot(dapSessionManager: DapSessionManager): DapSessionSummary {
 	const snapshot = dapSessionManager.getActiveSession();
 	if (!snapshot) {
 		throw new ToolError("No active debug session. Launch or attach first.");
@@ -539,19 +540,25 @@ function getActiveSessionSnapshot(): DapSessionSummary {
 	return snapshot;
 }
 
-function requireCapability(capability: keyof DapCapabilities, description: string): DapSessionSummary {
-	const snapshot = getActiveSessionSnapshot();
+function requireCapability(
+	dapSessionManager: DapSessionManager,
+	capability: keyof DapCapabilities,
+	description: string,
+): void {
+	getActiveSessionSnapshot(dapSessionManager);
 	if (dapSessionManager.getCapabilities()?.[capability] !== true) {
 		throw new ToolError(`Current adapter does not support ${description}`);
 	}
-	return snapshot;
 }
 
-function resolveDisassemblyReference(memoryReference: string | undefined): string {
+function resolveDisassemblyReference(
+	dapSessionManager: DapSessionManager,
+	memoryReference: string | undefined,
+): string {
 	if (memoryReference) {
 		return memoryReference;
 	}
-	const snapshot = getActiveSessionSnapshot();
+	const snapshot = getActiveSessionSnapshot(dapSessionManager);
 	if (snapshot.instructionPointerReference) {
 		return snapshot.instructionPointerReference;
 	}
@@ -611,6 +618,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 	}
 
 	private async syncToRuntimeSessionStore(
+		dapSessionManager: DapSessionManager,
 		snapshot: DapSessionSummary,
 		action: "launch" | "attach" | "terminate" | "update",
 		extraParams?: {
@@ -625,7 +633,6 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 	): Promise<void> {
 		try {
 			const runtimeStore = ReverseRuntimeSessionStore.forSession(this.session.cwd, this.options.stateRoot);
-
 			const eventResult = dapSessionManager.getEvents(snapshot.id, { limit: 50 });
 			const recentEvents = eventResult.events;
 			const eventsCount = eventResult.total;
@@ -754,6 +761,16 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 		_onUpdate?: AgentToolUpdateCallback<DebugExecutionDetails>,
 		_context?: AgentToolContext,
 	): Promise<AgentToolResult<DebugExecutionDetails>> {
+		// Keep adapter config and transport off the startup graph while leaving
+		// the wrapper, schema, and approval available to the tool registry.
+		const {
+			dapSessionManager,
+			getAdapterConfigs,
+			getAvailableAdapters,
+			resolveLaunchOverrides,
+			selectAttachAdapter,
+			selectLaunchAdapter,
+		} = await import("../dap");
 		const timeoutSec = clampTimeout("debug", params.timeout, cfgToolsMaxTimeout.get(this.session.settings));
 		const timeoutSignal = AbortSignal.timeout(timeoutSec * 1000);
 		const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
@@ -769,11 +786,13 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				const programKind = await classifyLaunchProgram(program);
 				const selection = selectLaunchAdapter(program, commandCwd, params.adapter, programKind);
 				if (selection.kind === "unavailable") {
-					throw new ToolError(formatAdapterUnavailable(selection.adapterName, selection.command, commandCwd));
+					throw new ToolError(
+						formatAdapterUnavailable(selection.adapterName, selection.command, commandCwd, getAvailableAdapters),
+					);
 				}
 				if (selection.kind === "none") {
 					throw new ToolError(
-						`No debugger adapter available. Installed adapters: ${getConfiguredAdapters(commandCwd)}`,
+						`No debugger adapter available. Installed adapters: ${getConfiguredAdapters(getAvailableAdapters(commandCwd))}`,
 					);
 				}
 				const { adapter } = selection;
@@ -786,7 +805,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				);
 				details.snapshot = snapshot;
 				details.adapter = adapter.name;
-				await this.syncToRuntimeSessionStore(snapshot, "launch", {
+				await this.syncToRuntimeSessionStore(dapSessionManager, snapshot, "launch", {
 					program,
 					args: params.args,
 					cwd: commandCwd,
@@ -799,14 +818,20 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 					throw new ToolError("attach requires pid or port");
 				}
 				const commandCwd = params.cwd ? resolveToCwd(params.cwd, this.session.cwd) : this.session.cwd;
-				const adapter = selectAttachAdapter(commandCwd, params.adapter, params.port);
+				const adapter = await selectAttachAdapter(commandCwd, params.adapter, {
+					pid: params.pid,
+					port: params.port,
+					host: params.host,
+				});
 				if (!adapter) {
 					if (params.adapter) {
 						const command = getAdapterConfigs(commandCwd)[params.adapter]?.command ?? params.adapter;
-						throw new ToolError(formatAdapterUnavailable(params.adapter, command, commandCwd));
+						throw new ToolError(
+							formatAdapterUnavailable(params.adapter, command, commandCwd, getAvailableAdapters),
+						);
 					}
 					throw new ToolError(
-						`No debugger adapter available. Installed adapters: ${getConfiguredAdapters(commandCwd)}`,
+						`No debugger adapter available. Installed adapters: ${getConfiguredAdapters(getAvailableAdapters(commandCwd))}`,
 					);
 				}
 				const snapshot = await dapSessionManager.attach(
@@ -816,7 +841,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				);
 				details.snapshot = snapshot;
 				details.adapter = adapter.name;
-				await this.syncToRuntimeSessionStore(snapshot, "attach", {
+				await this.syncToRuntimeSessionStore(dapSessionManager, snapshot, "attach", {
 					adapter: adapter.name,
 					cwd: commandCwd,
 					pid: params.pid,
@@ -878,7 +903,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatBreakpoints(response.sourcePath, response.breakpoints)).done();
 			}
 			case "set_instruction_breakpoint": {
-				requireCapability("supportsInstructionBreakpoints", "instruction breakpoints");
+				requireCapability(dapSessionManager, "supportsInstructionBreakpoints", "instruction breakpoints");
 				if (!params.instruction_reference) {
 					throw new ToolError("instruction_reference is required for set_instruction_breakpoint");
 				}
@@ -895,7 +920,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatInstructionBreakpoints(response.breakpoints)).done();
 			}
 			case "remove_instruction_breakpoint": {
-				requireCapability("supportsInstructionBreakpoints", "instruction breakpoints");
+				requireCapability(dapSessionManager, "supportsInstructionBreakpoints", "instruction breakpoints");
 				if (!params.instruction_reference) {
 					throw new ToolError("instruction_reference is required for remove_instruction_breakpoint");
 				}
@@ -910,7 +935,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatInstructionBreakpoints(response.breakpoints)).done();
 			}
 			case "data_breakpoint_info": {
-				requireCapability("supportsDataBreakpoints", "data breakpoints");
+				requireCapability(dapSessionManager, "supportsDataBreakpoints", "data breakpoints");
 				if (!params.name) {
 					throw new ToolError("name is required for data_breakpoint_info");
 				}
@@ -926,7 +951,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatDataBreakpointInfo(response.info)).done();
 			}
 			case "set_data_breakpoint": {
-				requireCapability("supportsDataBreakpoints", "data breakpoints");
+				requireCapability(dapSessionManager, "supportsDataBreakpoints", "data breakpoints");
 				if (!params.data_id) {
 					throw new ToolError("data_id is required for set_data_breakpoint");
 				}
@@ -943,7 +968,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatDataBreakpoints(response.breakpoints)).done();
 			}
 			case "remove_data_breakpoint": {
-				requireCapability("supportsDataBreakpoints", "data breakpoints");
+				requireCapability(dapSessionManager, "supportsDataBreakpoints", "data breakpoints");
 				if (!params.data_id) {
 					throw new ToolError("data_id is required for remove_data_breakpoint");
 				}
@@ -961,7 +986,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				details.snapshot = outcome.snapshot;
 				details.state = outcome.state;
 				details.timedOut = outcome.timedOut;
-				void this.syncToRuntimeSessionStore(outcome.snapshot, "update");
+				void this.syncToRuntimeSessionStore(dapSessionManager, outcome.snapshot, "update");
 				return result.text(buildOutcomeText(outcome, timeoutSec, "Continue")).done();
 			}
 			case "step_over": {
@@ -969,7 +994,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				details.snapshot = outcome.snapshot;
 				details.state = outcome.state;
 				details.timedOut = outcome.timedOut;
-				void this.syncToRuntimeSessionStore(outcome.snapshot, "update");
+				void this.syncToRuntimeSessionStore(dapSessionManager, outcome.snapshot, "update");
 				return result.text(buildOutcomeText(outcome, timeoutSec, "Step over")).done();
 			}
 			case "step_in": {
@@ -977,7 +1002,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				details.snapshot = outcome.snapshot;
 				details.state = outcome.state;
 				details.timedOut = outcome.timedOut;
-				void this.syncToRuntimeSessionStore(outcome.snapshot, "update");
+				void this.syncToRuntimeSessionStore(dapSessionManager, outcome.snapshot, "update");
 				return result.text(buildOutcomeText(outcome, timeoutSec, "Step in")).done();
 			}
 			case "step_out": {
@@ -985,13 +1010,13 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				details.snapshot = outcome.snapshot;
 				details.state = outcome.state;
 				details.timedOut = outcome.timedOut;
-				void this.syncToRuntimeSessionStore(outcome.snapshot, "update");
+				void this.syncToRuntimeSessionStore(dapSessionManager, outcome.snapshot, "update");
 				return result.text(buildOutcomeText(outcome, timeoutSec, "Step out")).done();
 			}
 			case "pause": {
 				const snapshot = await dapSessionManager.pause(combinedSignal, timeoutSec * 1000);
 				details.snapshot = snapshot;
-				void this.syncToRuntimeSessionStore(snapshot, "update");
+				void this.syncToRuntimeSessionStore(dapSessionManager, snapshot, "update");
 				return result.text(formatSessionSnapshot(snapshot).concat("Program paused.").join("\n")).done();
 			}
 			case "evaluate": {
@@ -1039,12 +1064,12 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatVariables(response.variables)).done();
 			}
 			case "disassemble": {
-				requireCapability("supportsDisassembleRequest", "disassembly");
+				requireCapability(dapSessionManager, "supportsDisassembleRequest", "disassembly");
 				if (params.instruction_count === undefined) {
 					throw new ToolError("instruction_count is required for disassemble");
 				}
 				const response = await dapSessionManager.disassemble(
-					resolveDisassemblyReference(params.memory_reference),
+					resolveDisassemblyReference(dapSessionManager, params.memory_reference),
 					params.instruction_count,
 					params.offset,
 					params.instruction_offset,
@@ -1057,7 +1082,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatDisassembly(response.instructions)).done();
 			}
 			case "read_memory": {
-				requireCapability("supportsReadMemoryRequest", "memory reads");
+				requireCapability(dapSessionManager, "supportsReadMemoryRequest", "memory reads");
 				if (!params.memory_reference) {
 					throw new ToolError("memory_reference is required for read_memory");
 				}
@@ -1078,7 +1103,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatMemoryRead(response.address, response.data, response.unreadableBytes)).done();
 			}
 			case "write_memory": {
-				requireCapability("supportsWriteMemoryRequest", "memory writes");
+				requireCapability(dapSessionManager, "supportsWriteMemoryRequest", "memory writes");
 				if (!params.memory_reference) {
 					throw new ToolError("memory_reference is required for write_memory");
 				}
@@ -1106,7 +1131,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 					.done();
 			}
 			case "modules": {
-				requireCapability("supportsModulesRequest", "module introspection");
+				requireCapability(dapSessionManager, "supportsModulesRequest", "module introspection");
 				const response = await dapSessionManager.modules(
 					params.start_module,
 					params.module_count,
@@ -1118,7 +1143,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 				return result.text(formatModules(response.modules)).done();
 			}
 			case "loaded_sources": {
-				requireCapability("supportsLoadedSourcesRequest", "loaded sources");
+				requireCapability(dapSessionManager, "supportsLoadedSourcesRequest", "loaded sources");
 				const response = await dapSessionManager.loadedSources(combinedSignal, timeoutSec * 1000);
 				details.snapshot = response.snapshot;
 				details.sources = response.sources;
@@ -1150,7 +1175,7 @@ export class DebugTool implements AgentTool<typeof debugSchema, DebugExecutionDe
 					return result.text("No debug session to terminate.").done();
 				}
 				details.snapshot = snapshot;
-				await this.syncToRuntimeSessionStore(snapshot, "terminate");
+				await this.syncToRuntimeSessionStore(dapSessionManager, snapshot, "terminate");
 				return result.text(formatSessionSnapshot(snapshot).concat("Debug session terminated.").join("\n")).done();
 			}
 			case "sessions": {

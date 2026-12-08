@@ -1,7 +1,7 @@
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { prompt, getProjectDir } from "@reverse/utils";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
 import reverseCapabilityDescription from "../prompts/tools/reverse-capability.md" with { type: "text" };
@@ -19,6 +19,7 @@ import {
 	type McpToolExecutionRecord,
 	type SkillLoadRecord,
 } from "../extensibility/capability-state";
+import type { MCPManager } from "../mcp/manager";
 import { getIdaBackendStatus, type IdaBackendStatus } from "../ida/install";
 const reverseCapabilitySchema = type({
 	action: type
@@ -140,8 +141,15 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 				if (this.session.enableMCP === false || !manager) {
 					throw new ToolError("MCP is unavailable in this session. Enable MCP before installing jshookmcp.");
 				}
-				const currentConnection = manager.getConnection(JSHOOK_MCP_SERVER_NAME);
-				if (currentConnection && !Bun.deepEquals(currentConnection.config, getJshookMcpServer())) {
+				const existingSummary = manager.describeServer(JSHOOK_MCP_SERVER_NAME);
+				const existingConn =
+					"getConnection" in manager ? (manager as MCPManager).getConnection(JSHOOK_MCP_SERVER_NAME) : undefined;
+				if (existingConn && !Bun.deepEquals(existingConn.config, getJshookMcpServer())) {
+					throw new ToolError(
+						"A different jshook MCP configuration is already connected. Resolve the existing server before installing the managed service.",
+					);
+				}
+				if (!existingConn && existingSummary) {
 					throw new ToolError(
 						"A different jshook MCP configuration is already connected. Resolve the existing server before installing the managed service.",
 					);
@@ -155,24 +163,34 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 				const installed = await installJshookMcp({ cwd: projectDir, scope, signal: abortSignal });
 				throwIfAborted(abortSignal);
 				// 复用会话的 MCP manager，连接成功后由现有工具刷新回调挂载到当前 agent。
-				const loaded = await manager.connectServers(
-					{ [installed.serverName]: installed.server },
-					{
-						[installed.serverName]: {
-							provider: "reverse",
-							providerName: "reverse",
-							path: installed.configPath,
-							level: scope,
+				if ("connectServers" in manager) {
+					const localMgr = manager as MCPManager;
+					const loaded = await localMgr.connectServers(
+						{ [installed.serverName]: installed.server },
+						{
+							[installed.serverName]: {
+								provider: "reverse",
+								providerName: "reverse",
+								path: installed.configPath,
+								level: scope,
+							},
 						},
-					},
-					undefined,
-					installed.server.timeout ?? 120_000,
-				);
-				const error = loaded.errors.get(installed.serverName);
-				if (error || manager.getConnectionStatus(installed.serverName) !== "connected") {
-					throw new ToolError(
-						`jshookmcp was installed and configured at ${installed.configPath}, but session activation failed: ${error ?? "connection incomplete"}`,
+						undefined,
+						installed.server.timeout ?? 120_000,
 					);
+					const error = loaded.errors.get(installed.serverName);
+					if (error || localMgr.getConnectionStatus(installed.serverName) !== "connected") {
+						throw new ToolError(
+							`jshookmcp was installed and configured at ${installed.configPath}, but session activation failed: ${error ?? "connection incomplete"}`,
+						);
+					}
+				} else {
+					const summary = await manager.mountServer(installed.serverName, installed.server);
+					if (summary.status !== "connected") {
+						throw new ToolError(
+							`jshookmcp was installed and configured at ${installed.configPath}, but session activation failed: ${summary.error ?? "connection incomplete"}`,
+						);
+					}
 				}
 				return {
 					content: [
@@ -490,7 +508,7 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 
 				const catalogServices = report.services;
 				const knownServerNames = new Set(catalogServices.map(s => s.serverName.toLowerCase()));
-				const liveServerNames = manager ? manager.getAllServerNames() : [];
+				const liveServers = manager ? manager.listServers() : [];
 
 				const allServices: Array<{
 					id: string;
@@ -504,16 +522,17 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 					configuredScopes: s.configuredScopes,
 				}));
 
-				for (const liveName of liveServerNames) {
-					if (!knownServerNames.has(liveName.toLowerCase())) {
-						const source = manager?.getSource(liveName);
-						const isConfigured = Boolean(
-							source && source.path && source.path !== "in-memory" && source.level !== "native",
-						);
+				for (const srv of liveServers) {
+					if (!knownServerNames.has(srv.name.toLowerCase())) {
+						const source =
+							manager && "getSource" in manager ? (manager as MCPManager).getSource(srv.name) : undefined;
+						const isConfigured = source
+							? Boolean(source.path && source.path !== "in-memory" && source.level !== "native")
+							: srv.origin === "config";
 						const scopes: string[] = isConfigured && source?.level ? [source.level] : [];
 						allServices.push({
-							id: liveName,
-							serverName: liveName,
+							id: srv.name,
+							serverName: srv.name,
 							configured: isConfigured,
 							configuredScopes: scopes,
 						});
@@ -529,10 +548,13 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 					)
 					.map(s => {
 						const serverName = s.serverName;
-						const conn = manager?.getConnection(serverName);
-						const connStatus = manager?.getConnectionStatus(serverName);
-						const isConnected = connStatus === "connected";
-						const toolsFromConn = conn?.tools?.map(t => t.name) ?? [];
+						const summary = manager?.describeServer(serverName);
+						const conn =
+							manager && "getConnection" in manager
+								? (manager as MCPManager).getConnection(serverName)
+								: undefined;
+						const isConnected = summary?.status === "connected";
+						const toolsFromConn = conn?.tools?.map(t => t.name) ?? summary?.tools ?? [];
 						const toolsFromManager = manager
 							? manager
 									.getTools()
@@ -542,7 +564,9 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 						const uniqueTools = Array.from(new Set([...toolsFromConn, ...toolsFromManager]));
 						const isDiscovered = isConnected && uniqueTools.length > 0;
 						const runtimeState = getMcpServerRuntimeState(serverName, sessionKey);
-						const isCurrentConn = isConnected && Boolean(conn) && runtimeState?.connection === conn;
+						const isCurrentConn = conn
+							? isConnected && runtimeState?.connection === conn
+							: isConnected && Boolean(runtimeState);
 						const observedTarget = isCurrentConn ? (runtimeState?.target ?? null) : null;
 						const targetMatched =
 							isCurrentConn &&

@@ -63,6 +63,8 @@ describe("Issue #1 Regression Tests", () => {
 			const detected = probeIdaTool({
 				which: mockWhich,
 				platform: "win32",
+				env: {},
+				skipSystemScan: true,
 			});
 			expect(detected).toBe(launcherPath);
 		});

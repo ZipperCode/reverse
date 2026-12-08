@@ -7,7 +7,7 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { Settings } from "../src/config/settings";
 import type { ToolSession } from "../src/tools";
 import { DexPatchTool } from "../src/tools/dex-patch";
@@ -316,7 +316,7 @@ describe("DexPatchTool and reverse-python integration", () => {
 						"import sys, subprocess, time, json",
 						"req = json.load(sys.stdin)",
 						"sentinel = req['sentinel']",
-						'child_code = \'import time, sys; time.sleep(0.4); open(sys.argv[1], "w").write("orphaned")\'',
+						'child_code = \'import time, sys; time.sleep(0.8); open(sys.argv[1], "w").write("orphaned")\'',
 						"subprocess.Popen([sys.executable, '-c', child_code, sentinel])",
 						"time.sleep(10)",
 					].join("\n"),
@@ -330,7 +330,7 @@ describe("DexPatchTool and reverse-python integration", () => {
 			expect(res.error).toContain("timed out");
 
 			// Integration delay: exercising real OS process tree kill behavior against platform clock
-			await Bun.sleep(500);
+			await Bun.sleep(1000);
 			expect(fs.existsSync(sentinelPath)).toBe(false);
 		});
 

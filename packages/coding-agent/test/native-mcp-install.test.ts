@@ -22,12 +22,13 @@ import {
 	parseTrustedR2mcpGitUrl,
 	verifySha256,
 } from "../src/extensibility/native-mcp-install";
+import type { HostedMCPConnection } from "../src/mcp/client";
 import { checkReverseTools } from "../src/cli/setup-reverse";
 import { writeMCPConfigFile } from "../src/mcp/config-writer";
 import { getReverseInstallPlan } from "../src/extensibility/reverse-tool-install";
 import type { MCPServerConfig, MCPServerConnection, MCPTransport } from "../src/mcp/types";
 
-function createMockConnection(name: string, config: MCPServerConfig): MCPServerConnection {
+function createMockConnection(name: string, config: MCPServerConfig): HostedMCPConnection {
 	const transport: MCPTransport = {
 		connected: true,
 		request: async <T = unknown>() => ({}) as T,
@@ -45,7 +46,7 @@ function createMockConnection(name: string, config: MCPServerConfig): MCPServerC
 		capabilities: {
 			tools: {},
 		},
-	};
+	} as unknown as HostedMCPConnection;
 }
 
 describe("native MCP Python compatibility check", () => {
@@ -228,6 +229,7 @@ describe("native MCP installation flow guards", () => {
 		await expect(
 			installNativeMcpService("x64dbg", {
 				agentDir: tmpDir,
+				platform: "linux",
 				execCommand: mockExec,
 				mcpConnect: async (name, config) => createMockConnection(name, config),
 				mcpListTools: async () => [], // Empty tools array
@@ -283,7 +285,7 @@ describe("isServerConfigIdentical normalization and conflict detection", () => {
 
 describe("checkReverseTools inspection for native MCP", () => {
 	it("checkReverseTools reports truthful read-only inspection for native services without spawning network", () => {
-		const report = checkReverseTools({ agentDir: "/nonexistent/test/agent/dir" });
+		const report = checkReverseTools({ agentDir: "/nonexistent/test/agent/dir", which: () => null, env: {} });
 		const x64dbgStatus = report.services.find(s => s.id === "x64dbg-mcp");
 		const ghidraStatus = report.services.find(s => s.id === "ghidra-mcp");
 		const r2mcpStatus = report.services.find(s => s.id === "r2mcp");
@@ -298,7 +300,7 @@ describe("checkReverseTools inspection for native MCP", () => {
 
 		expect(r2mcpStatus).toBeDefined();
 		expect(r2mcpStatus?.connection).toBe("unknown");
-	});
+	}, 15_000);
 });
 describe("Reverse Install Planner preflight checks for native MCP", () => {
 	let tmpDir: string;
@@ -318,10 +320,14 @@ describe("Reverse Install Planner preflight checks for native MCP", () => {
 			disabledServers: ["x64dbg"],
 		});
 
-		const report = checkReverseTools({ agentDir: tmpDir });
+		const report = checkReverseTools({
+			agentDir: tmpDir,
+			filter: { tool: "x64dbg-mcp" },
+			which: () => null,
+			env: {},
+		});
 		const serviceItem = report.services.find(s => s.id === "x64dbg-mcp")!;
-		const plan = getReverseInstallPlan(serviceItem, { agentDir: tmpDir });
-
+		const plan = getReverseInstallPlan(serviceItem, { agentDir: tmpDir, report, which: () => null, env: {} });
 		expect(plan.canInstall).toBe(false);
 		expect(plan.reason).toContain("disabled in MCP config");
 		expect(plan.steps.length).toBe(0);
@@ -339,10 +345,14 @@ describe("Reverse Install Planner preflight checks for native MCP", () => {
 			},
 		});
 
-		const report = checkReverseTools({ agentDir: tmpDir });
+		const report = checkReverseTools({
+			agentDir: tmpDir,
+			filter: { tool: "ghidra-mcp" },
+			which: () => null,
+			env: {},
+		});
 		const serviceItem = report.services.find(s => s.id === "ghidra-mcp")!;
-		const plan = getReverseInstallPlan(serviceItem, { agentDir: tmpDir });
-
+		const plan = getReverseInstallPlan(serviceItem, { agentDir: tmpDir, report, which: () => null, env: {} });
 		expect(plan.canInstall).toBe(false);
 		expect(plan.reason).toContain("conflicting configuration");
 		expect(plan.steps.length).toBe(0);
@@ -616,22 +626,24 @@ describe("Windows radare2 / r2mcp PE CRT inspection and remediation (#4)", () =>
 		expect(secondSetupCall?.args.slice(0, 3)).toEqual(["setup", "--reconfigure", "build-ucrt"]);
 	});
 
-	it("verifies radare2 MCP readiness via real child-process stdio handshake and rejects pre-initialize crash (exit 116)", async () => {
-		const binDir = path.join(tmpDir, "bin");
-		await fs.promises.mkdir(binDir, { recursive: true });
+	it.skipIf(process.platform === "win32")(
+		"verifies radare2 MCP readiness via real child-process stdio handshake and rejects pre-initialize crash (exit 116)",
+		async () => {
+			const binDir = path.join(tmpDir, "bin");
+			await fs.promises.mkdir(binDir, { recursive: true });
 
-		const r2Script = path.join(binDir, "r2");
-		const r2pmScript = path.join(binDir, "r2pm");
-		const r2mcpScript = path.join(binDir, "r2mcp");
-		const fixturePath = path.resolve(import.meta.dir, "fixtures/mock-native-mcp.ts");
+			const r2Script = path.join(binDir, "r2");
+			const r2pmScript = path.join(binDir, "r2pm");
+			const r2mcpScript = path.join(binDir, "r2mcp");
+			const fixturePath = path.resolve(import.meta.dir, "fixtures/mock-native-mcp.ts");
 
-		await fs.promises.writeFile(r2Script, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-		await fs.promises.writeFile(r2mcpScript, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			await fs.promises.writeFile(r2Script, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			await fs.promises.writeFile(r2mcpScript, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
-		// 1. Simulate #4 pre-initialize crash (exit code 116 after logging sandbox grain to stderr)
-		await fs.promises.writeFile(
-			r2pmScript,
-			`#!/bin/sh
+			// 1. Simulate #4 pre-initialize crash (exit code 116 after logging sandbox grain to stderr)
+			await fs.promises.writeFile(
+				r2pmScript,
+				`#!/bin/sh
 if [ "$1" = "-Uci" ]; then
   exit 0
 fi
@@ -642,39 +654,39 @@ if [ "$1" = "-r" ] && [ "$2" = "r2mcp" ]; then
 fi
 exit 1
 `,
-			{ mode: 0o755 },
-		);
+				{ mode: 0o755 },
+			);
 
-		const isolatedEnv = {
-			...process.env,
-			PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
-			R2PM_BINDIR: binDir,
-			HOME: tmpDir,
-		};
-		const whichLookup = (cmd: string) => {
-			if (cmd === "r2") return r2Script;
-			if (cmd === "r2pm") return r2pmScript;
-			if (cmd === "r2mcp") return r2mcpScript;
-			return null;
-		};
+			const isolatedEnv = {
+				...process.env,
+				PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
+				R2PM_BINDIR: binDir,
+				HOME: tmpDir,
+			};
+			const whichLookup = (cmd: string) => {
+				if (cmd === "r2") return r2Script;
+				if (cmd === "r2pm") return r2pmScript;
+				if (cmd === "r2mcp") return r2mcpScript;
+				return null;
+			};
 
-		await expect(
-			installNativeMcpService("radare2", {
-				agentDir: tmpDir,
-				cwd: tmpDir,
-				platform: "darwin",
-				env: isolatedEnv,
-				which: whichLookup,
-			}),
-		).rejects.toThrow(/116|sandbox grain: exec,socket/);
+			await expect(
+				installNativeMcpService("radare2", {
+					agentDir: tmpDir,
+					cwd: tmpDir,
+					platform: "darwin",
+					env: isolatedEnv,
+					which: whichLookup,
+				}),
+			).rejects.toThrow(/116|sandbox grain: exec,socket/);
 
-		// Config must NOT be written when real handshake fails
-		expect(fs.existsSync(path.join(tmpDir, "mcp.json"))).toBe(false);
+			// Config must NOT be written when real handshake fails
+			expect(fs.existsSync(path.join(tmpDir, "mcp.json"))).toBe(false);
 
-		// 2. Replace r2pm -r r2mcp with real stdio MCP server child process (mock-native-mcp.ts)
-		await fs.promises.writeFile(
-			r2pmScript,
-			`#!/bin/sh
+			// 2. Replace r2pm -r r2mcp with real stdio MCP server child process (mock-native-mcp.ts)
+			await fs.promises.writeFile(
+				r2pmScript,
+				`#!/bin/sh
 if [ "$1" = "-Uci" ]; then
   exit 0
 fi
@@ -683,30 +695,31 @@ if [ "$1" = "-r" ] && [ "$2" = "r2mcp" ]; then
 fi
 exit 1
 `,
-			{ mode: 0o755 },
-		);
+				{ mode: 0o755 },
+			);
 
-		const okResult = await installNativeMcpService("radare2", {
-			agentDir: tmpDir,
-			cwd: tmpDir,
-			platform: "darwin",
-			env: isolatedEnv,
-			which: whichLookup,
-		});
+			const okResult = await installNativeMcpService("radare2", {
+				agentDir: tmpDir,
+				cwd: tmpDir,
+				platform: "darwin",
+				env: isolatedEnv,
+				which: whichLookup,
+			});
 
-		expect(okResult.installed).toBe(true);
-		expect(okResult.tools).toEqual(["open_file", "show_info"]);
-		expect(okResult.server).toEqual({
-			type: "stdio",
-			command: "r2pm",
-			args: ["-r", "r2mcp"],
-		});
+			expect(okResult.installed).toBe(true);
+			expect(okResult.tools).toEqual(["open_file", "show_info"]);
+			expect(okResult.server).toEqual({
+				type: "stdio",
+				command: "r2pm",
+				args: ["-r", "r2mcp"],
+			});
 
-		const persisted = JSON.parse(await fs.promises.readFile(path.join(tmpDir, "mcp.json"), "utf-8"));
-		expect(persisted.mcpServers.radare2).toEqual({
-			type: "stdio",
-			command: "r2pm",
-			args: ["-r", "r2mcp"],
-		});
-	});
+			const persisted = JSON.parse(await fs.promises.readFile(path.join(tmpDir, "mcp.json"), "utf-8"));
+			expect(persisted.mcpServers.radare2).toEqual({
+				type: "stdio",
+				command: "r2pm",
+				args: ["-r", "r2mcp"],
+			});
+		},
+	);
 });

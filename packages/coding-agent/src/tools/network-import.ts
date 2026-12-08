@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { constants, type Stats } from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "./tool-errors";
 import { isRecord } from "@reverse/utils";
 import { redactEvidenceText, type EvidenceAssuranceLevel } from "../evidence/contracts";
 import { evaluateProtocolToolActionDependencies, resolveMitmproxy } from "../extensibility/protocol-toolchain";

@@ -15,7 +15,7 @@ function session(cwd: string): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 	};
 }
 async function fixture(run: (tool: AlgorithmVerifyTool, dir: string, base: AlgorithmVerifyParams) => Promise<void>) {

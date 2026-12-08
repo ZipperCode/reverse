@@ -1,7 +1,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { type } from "@reverse/reversetype";
-import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwLatestTurn } from "@reverse/tui/overlays/btw-history";
+import { type BtwHistoryRecord, type BtwHistoryTurn, getBtwLatestTurn } from "./btw-history-model";
 import { acquireFileLock, type FileLockHandle, isEnoent, logger, toError } from "@reverse/utils";
 import { writeFileAtomically } from "../utils/atomic-file";
 
@@ -10,8 +10,10 @@ export {
 	type BtwHistoryTurn,
 	getBtwCopyText,
 	getBtwLatestTurn,
+	getBtwRecordInject,
 	getBtwTurns,
-} from "@reverse/tui/overlays/btw-history";
+	getBtwTurnKey,
+} from "./btw-history-model";
 
 const imageSchema = type({ type: "'image'", data: "string", mimeType: "string" });
 const turnFields = {

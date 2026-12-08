@@ -10,7 +10,7 @@ import {
 	type WindowsObserveDetails,
 	type WindowsObserveParams,
 } from "@reverse/coding-agent/tools";
-import { ToolError } from "@reverse/tui/tools/tool-errors";
+import { ToolError } from "@reverse/coding-agent/tools/tool-errors";
 import { BUILTIN_TOOL_NAMES, normalizeToolName } from "@reverse/coding-agent/tools/builtin-names";
 import { removeWithRetries } from "@reverse/utils";
 
@@ -24,7 +24,7 @@ function createTestSession(): ToolSession {
 		hasUI: false,
 		getSessionFile: () => null,
 		getSessionSpawns: () => "*",
-		settings: Settings.isolated({ "tools.xdev": false }),
+		settings: Settings.isolated({ "tools.commands": false }),
 		allocateOutputArtifact: async () => {
 			artifactCounter += 1;
 			const artifactPath = path.join(root, `artifact-${artifactCounter}.json`);

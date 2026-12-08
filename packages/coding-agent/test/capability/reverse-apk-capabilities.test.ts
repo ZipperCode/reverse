@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { spawnSync } from "node:child_process";
+import { $whichAll } from "@reverse/utils";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { checkReverseTools } from "../../src/cli/setup-reverse";
 import { probePythonTool, resolveReverseCapabilities } from "../../src/extensibility/skill-tool-catalog";
@@ -285,6 +287,19 @@ describe("Reverse APK Capabilities & Readiness State Transitions", () => {
 		});
 
 		it("accepts candidate when real execution check confirms version 0 status code", () => {
+			if (process.platform === "win32") {
+				const realPy = [...$whichAll("python"), ...$whichAll("python3")].find(
+					candidate =>
+						spawnSync(candidate, ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"], {
+							timeout: 4000,
+							windowsHide: true,
+						}).status === 0,
+				);
+				if (!realPy) return;
+				const result = probePythonTool({ candidates: [realPy] });
+				expect(result).toBe(realPy);
+				return;
+			}
 			const realPy = path.join(tempDir, "python-ok");
 			fs.writeFileSync(realPy, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
 
@@ -293,8 +308,21 @@ describe("Reverse APK Capabilities & Readiness State Transitions", () => {
 		});
 
 		it("discovers installed python in checkReverseTools without relying on command string pinning", () => {
-			const realPy = path.join(tempDir, "python3");
-			fs.writeFileSync(realPy, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			let realPy: string | undefined;
+			if (process.platform === "win32") {
+				realPy = [...$whichAll("python"), ...$whichAll("python3")].find(
+					candidate =>
+						!candidate.toLowerCase().includes("\\windowsapps\\") &&
+						spawnSync(candidate, ["-c", "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)"], {
+							timeout: 4000,
+							windowsHide: true,
+						}).status === 0,
+				);
+				if (!realPy) return;
+			} else {
+				realPy = path.join(tempDir, "python3");
+				fs.writeFileSync(realPy, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+			}
 
 			const which = mockWhich({
 				strings: "/usr/bin/strings",

@@ -543,4 +543,13 @@ export const modelSettingsZhCN: Record<string, SettingTranslation> = {
 		label: "图片 URL SSH 远程端口",
 		description: "SSH 反向转发的远程监听端口，供你的 Web 服务器代理",
 	},
+	encourageEdits: {
+		label: "强制使用 edit 工具编辑",
+		description: "要求使用 edit 工具修改文件，禁止使用 sed/perl/python 进行文件编辑",
+	},
+	"tier.devin": {
+		label: "服务层级 — Devin",
+		description:
+			"Devin 请求的处理层级。`priority` 在模型支持时发送快速通道（-fast、-priority、-lightning）；与在 Devin 模型上使用 /fast 相同。",
+	},
 };
