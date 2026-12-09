@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Agent, AgentMessage, AgentTool, AgentToolContext } from "@reverse/agent";
 import type { Model } from "@reverse/ai";
-import { resolveDelegationBias } from "@reverse/catalog/compat/delegation";
+import { resolveEffectiveDelegationBias } from "../task/prompt-policy";
+import { isCompactModel } from "../utils/compact-model";
 import { isRecord, logger, prompt, stringProperty, structuredCloneJSON, untilAborted } from "@reverse/utils";
 import { reset as resetCapabilities } from "../capability";
 import type { EffectiveExtensionRoots } from "../capability/types";
@@ -1237,7 +1238,7 @@ export class SessionTools {
 		if (cfgIncludeModelInPrompt.get(this.#host.settings)) return formatModelString(activeModel);
 		// The inline-descriptor decision is per model and selects both the prompt's
 		// tool catalog and provider-side description pruning (see `sdk.ts`).
-		return `delegation-bias:${resolveDelegationBias(activeModel)}|inline-descriptors:${this.#currentInlineDescriptors()}`;
+		return `delegation-bias:${resolveEffectiveDelegationBias(activeModel)}|compact:${isCompactModel(activeModel)}|inline-descriptors:${this.#currentInlineDescriptors()}`;
 	}
 
 	/**

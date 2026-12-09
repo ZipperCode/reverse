@@ -41,6 +41,7 @@ import { resolveToolTier, type ToolTier } from "./approval";
 import type { Tool } from "./index";
 import { renderError, ToolAbortError } from "./tool-errors";
 import type { PrerequisiteConstraintBlock } from "../session/prerequisite-constraints";
+import { REVERSE_BUILTIN_TOOL_NAME_SET, REVERSE_TOOL_TRACKS } from "./reverse-tool-scope";
 
 /**
  * Discoverable built-ins that stay top-level even when tool commands are
@@ -336,13 +337,40 @@ export function planToolCommandPromptDocs(
 export function renderToolCommandPromptDocs(
 	docs: ToolCommandPromptDocs,
 	listedElsewhere?: ReadonlySet<string>,
+	options?: { compactReverseCatalog?: boolean },
 ): string {
 	const entries: Array<{ name: string; summary: string }> = [];
+	const mountedReverseNames = new Set<string>();
 	for (const [name, summary] of docs.catalog) {
-		if (!listedElsewhere?.has(name)) entries.push({ name, summary });
+		if (listedElsewhere?.has(name)) continue;
+		if (options?.compactReverseCatalog && REVERSE_BUILTIN_TOOL_NAME_SET.has(name)) {
+			mountedReverseNames.add(name);
+			continue;
+		}
+		entries.push({ name, summary });
 	}
-	if (entries.length === 0) return docs.sections.join("\n\n");
-	return [...docs.sections, prompt.render(toolCommandCatalogPrompt, { entries })].join("\n\n");
+	const parts = [...docs.sections];
+	if (entries.length > 0) {
+		parts.push(prompt.render(toolCommandCatalogPrompt, { entries }));
+	}
+	if (mountedReverseNames.size > 0) {
+		const trackLines: string[] = [];
+		for (const track of REVERSE_TOOL_TRACKS) {
+			const names = track.tools.filter(name => mountedReverseNames.has(name));
+			if (names.length > 0) {
+				trackLines.push(`- **${track.label}**: ${names.map(name => `\`${name}\``).join(", ")}`);
+			}
+		}
+		if (trackLines.length > 0) {
+			parts.push(
+				[
+					"## Reverse-engineering commands (auto-promoted after `triage`; or run `<tool> --help` in `bash`)",
+					...trackLines,
+				].join("\n"),
+			);
+		}
+	}
+	return parts.join("\n\n");
 }
 
 /** Help sections and catalog for mounted tools under the configured prompt-doc policy. */

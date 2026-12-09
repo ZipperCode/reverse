@@ -16,7 +16,7 @@
 
 ## 调度规范
 
-1. 先按能力查询，如 `reverse_capability(action: "resolve", capability: "apk_unpacking")`；全目录用于能力盘点。需要发现工具时先读取对应 `xd://<tool>` 用法，再写入参数执行。
+1. 先按能力查询，如 `reverse_capability(action: "resolve", capability: "apk_unpacking")`；全目录用于能力盘点。需要发现已挂载命令工具用法时先运行 `<tool> --help`，再通过直接调用或 `bash` 中 `<tool> -j '<json>'` 执行。
 2. 根据阶段选择工具：`apk_unpacking` 的 `baseline` 可离线启动，`javaDecompile` 和 `smali` 单独检查后端及 Java。Unidbg 分别报告 `installed`、`compatible`、`canStart`、`runtimeReady`、`targetMatched`、`executedVerified`，并给出具体阻塞和修复入口。
 3. 缺失依赖通过受信 setup 命令或 TUI 安装面板确认安装。CLI 支持 `setup reverse --capability <id>`、`--category <category>`、`--tool <id>` 配合 `--json` / `--check` 限定检查范围；这些筛选不替代交互式安装动作。
 4. `reverse_workflow` 回退携带 `next_params`、`prerequisites`、`capability_depth`、`verification_boundary` 和 `remaining_acceptance`。静态观察只完成对应静态条件，动态功能和独立复现保留各自验收状态。

@@ -649,6 +649,11 @@ export interface BuildSystemPromptOptions {
 	 * the main agent verifies once after all subagents land, so parallel children don't storm the CPU.
 	 */
 	subagent?: boolean;
+	/**
+	 * Whether the active model is a compact/fast tier (e.g. deepseek-flash, gemini-flash, mini, haiku).
+	 * Streamlines reverse-engineering ceremony and keeps workflow/ledger tools opt-in.
+	 */
+	compactModel?: boolean;
 }
 
 /** Result of building provider-facing system prompt messages. */
@@ -771,6 +776,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		autoQaEnabled = false,
 		ovnfs,
 		subagent = false,
+		compactModel = false,
 		activeRepoContext: providedActiveRepoContext,
 	} = options;
 	const inlineToolDescriptors = providedInlineToolDescriptors ?? false;
@@ -1163,6 +1169,7 @@ export async function buildSystemPrompt(options: BuildSystemPromptOptions = {}):
 		// The guidance pastes it into shell commands: always single-quoted, so no path character splits or expands it.
 		ovnfs: ovnfs && quotePosixArgument(ovnfs),
 		subagent,
+		compactModel,
 	};
 	let rendered: prompt.TrackedRender;
 	try {

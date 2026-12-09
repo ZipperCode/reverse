@@ -105,7 +105,7 @@ When an investigative step requires an external tool or when a preferred engine 
 ```
 
 ### Tool Dispatch & Schema Discovery Convention
-Before invoking any tool via `write` to `xd://<tool>`, query its schema and contract documentation using `read xd://<tool>`. Emit notices for the current step only. Tools remain single controlled actions; the model owns investigation.
+When a tool is exposed top-level, invoke it directly; when mounted as a command inside `bash`, inspect its schema once with `<tool> --help` and invoke it via `<tool> [flags]` or `<tool> -j '<json>'`. Emit notices for the current step only. Tools remain single controlled actions; the model owns investigation.
 
 ### Concrete Capability Protocol & Readiness Tiers
 Reverse engineering tools evaluate five distinct readiness tiers:

@@ -1795,10 +1795,10 @@ export function generateRecoveryPlan(
 	}
 
 	const discoveryGuidance: DiscoveryGuidance = {
-		tool_doc: `read xd://${nextTool}`,
-		dispatch_method: "write JSON arguments",
+		tool_doc: `${nextTool} --help`,
+		dispatch_method: "direct tool call or bash command (<tool> -j '<json>')",
 		current_step_only: true,
-		notice: `Read xd://${nextTool} before dispatching; emit current step-only progress notices.`,
+		notice: `Run \`${nextTool} --help\` before dispatching if not already top-level; emit current step-only progress notices.`,
 		next_action_preview: `${nextTool}(${typeof nextParams === "object" ? JSON.stringify(nextParams) : nextParams})`,
 	};
 

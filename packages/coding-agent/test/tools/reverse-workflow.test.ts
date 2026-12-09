@@ -1252,7 +1252,7 @@ describe("reverse_workflow failure attribution, parameter correction, and fallba
 		expect(plan.verification_boundary).toBeDefined();
 		expect(plan.remaining_acceptance).toBeDefined();
 		expect(plan.prerequisites).toContain("target_apk_present");
-		expect(plan.discovery_guidance?.tool_doc).toBe("read xd://android_package_inspect");
+		expect(plan.discovery_guidance?.tool_doc).toBe("android_package_inspect --help");
 	});
 
 	it("ensures no-device JNI fallback remains observation-only and does not complete JNI experiment", () => {

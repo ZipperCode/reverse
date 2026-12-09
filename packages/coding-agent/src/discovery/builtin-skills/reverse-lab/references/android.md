@@ -26,19 +26,19 @@ This reference outlines the workflow for analyzing Android applications (`.apk`,
 
 ## 2. Phase 1: Rapid Reconnaissance (Native Baseline & Query Tools)
 
-*Tool Execution Guidance*: Built-in tools are dispatched via `write` to `xd://<tool>` with JSON arguments. Query the schema and options before calling using `read xd://<tool>`.
+*Tool Execution Guidance*: Invoke top-level tools directly; for mounted commands inside `bash`, inspect options once with `<tool> --help` and dispatch via `<tool> -j '<json>'` (or CLI flags).
 
 Always start with lightweight native discovery to preserve context budget:
 
 ### 1. Instant Manifest Extraction
-Extract package name, entrypoint activities, permissions, and exported components via built-in `android_package_inspect` (write to `xd://android_package_inspect`):
+Extract package name, entrypoint activities, permissions, and exported components via built-in `android_package_inspect`:
 ```json
 {
   "action": "manifest",
   "path": "target.apk"
 }
 ```
-Or when optional `droidasc` is installed (write to `xd://droidasc`):
+Or when optional `droidasc` is installed:
 ```json
 {
   "op": "manifest",
@@ -51,7 +51,7 @@ aapt2 dump badging target.apk | grep -E "package:|launchable-activity"
 ```
 
 ### 2. Fast Reference Lookup & Class Listing (Search-First)
-When `droidasc` is installed, list classes across DEX entries or query method references, class references, or string constants (write to `xd://droidasc`):
+When `droidasc` is installed, list classes across DEX entries or query method references, class references, or string constants:
 ```json
 {
   "op": "listclass",
@@ -78,7 +78,7 @@ When `droidasc` is installed, list classes across DEX entries or query method re
 ```
 
 ### 3. On-Demand Single Class Decompilation
-Decompile only the exact class identified by `findrefs` using `droidasc` (write to `xd://droidasc`):
+Decompile only the exact class identified by `findrefs` using `droidasc`:
 ```json
 {
   "op": "getclass",
@@ -111,7 +111,7 @@ jadx -d ./jadx_out --show-bad-code --single-class "com.example.app.security.Cryp
 
 ### 2. Native JNI Library (`.so`) Triage & Emulation
 Android apps often delegate critical cryptography, anti-tamper, or token signing to native C/C++ libraries in `lib/<abi>/`:
-Inspect libraries via `android_native_workflow` (write to `xd://android_native_workflow`):
+Inspect libraries via `android_native_workflow`:
 ```json
 {
   "action": "inspect",

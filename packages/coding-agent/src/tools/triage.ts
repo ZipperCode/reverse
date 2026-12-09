@@ -64,6 +64,7 @@ export interface TriageDetails {
 	totalStrings?: number;
 	stringsTruncated?: boolean;
 	artifactId?: string;
+	focusedTools?: string[];
 	error?: string;
 }
 
@@ -1104,6 +1105,10 @@ function renderTriageReport(details: TriageDetails, requestedPath: string, limit
 		}
 	}
 
+	if (details.focusedTools && details.focusedTools.length > 0) {
+		lines.push(`\nFocused tools promoted (call directly): ${details.focusedTools.join(", ")}`);
+	}
+
 	return lines.join("\n");
 }
 
@@ -1116,7 +1121,7 @@ export class TriageTool implements AgentTool<typeof triageSchema, TriageDetails>
 	readonly description: string;
 	readonly parameters = triageSchema;
 	readonly strict = true;
-	readonly loadMode = "discoverable";
+	readonly loadMode = "essential";
 
 	constructor(private readonly session: ToolSession) {
 		this.description = prompt.render(triageDescription);
@@ -1262,6 +1267,13 @@ export class TriageTool implements AgentTool<typeof triageSchema, TriageDetails>
 			stringsTruncated: stringsTruncated || undefined,
 			artifactId,
 		};
+
+		if (status === "ok" && format !== "unknown" && format !== "empty") {
+			const promoted = await this.session.focusReverseTools?.(format, indicators);
+			if (promoted && promoted.length > 0) {
+				details.focusedTools = [...promoted];
+			}
+		}
 
 		const reportText = renderTriageReport(details, requestedPath, limit, minLength);
 

@@ -422,6 +422,9 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 				}
 
 				await store.save(workflow);
+				if (workflow.format !== "unknown") {
+					await this.session.focusReverseTools?.(workflow.format);
+				}
 				const metrics = computeWorkflowMetrics(workflow.steps, workflow.metadata);
 
 				const stepListText = workflow.steps
@@ -565,6 +568,9 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 					})
 					.join("\n");
 
+				if (plan.format !== "unknown") {
+					await this.session.focusReverseTools?.(plan.format);
+				}
 				const text = [
 					`Deterministic Reverse Engineering Plan for **${plan.format}**:`,
 					stepListText,

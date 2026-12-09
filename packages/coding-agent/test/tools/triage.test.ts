@@ -279,7 +279,7 @@ describe("triage tool registration and canonical naming", () => {
 			expect(tool).toBeDefined();
 			expect(tool?.label).toBe("Triage");
 			expect(tool?.strict).toBe(true);
-			expect(tool?.loadMode).toBe("discoverable");
+			expect(tool?.loadMode).toBe("essential");
 			expect(tool?.approval).toBe("read");
 		} finally {
 			await removeWithRetries(tempDir);

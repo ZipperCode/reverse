@@ -4,7 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { Agent } from "@reverse/agent";
 import type { Model } from "@reverse/ai";
-import { resolveDelegationBias } from "@reverse/catalog/compat/delegation";
+import { resolveEffectiveDelegationBias } from "@reverse/coding-agent/task/prompt-policy";
+import { isCompactModel } from "@reverse/coding-agent/utils/compact-model";
 import { ModelRegistry } from "@reverse/coding-agent/config/model-registry";
 import { Settings } from "@reverse/coding-agent/config/settings";
 import { AgentSession } from "@reverse/coding-agent/session/agent-session";
@@ -158,7 +159,9 @@ describe("AgentSession model-change prompt refresh", () => {
 
 	it("rebuilds a hidden-model prompt only when the task policy changes", async () => {
 		const [sameA, sameB] = pickModels(
-			(first, second) => resolveDelegationBias(first) === resolveDelegationBias(second),
+			(first, second) =>
+				resolveEffectiveDelegationBias(first) === resolveEffectiveDelegationBias(second) &&
+				isCompactModel(first) === isCompactModel(second),
 		);
 		const same = await switchModel(sameA, sameB, false, () => ["unchanged"]);
 		expect(same.rebuilds()).toBe(0);
@@ -166,8 +169,8 @@ describe("AgentSession model-change prompt refresh", () => {
 		await same.session.dispose();
 
 		const all = modelRegistry.getAll();
-		const gated = all.find(model => resolveDelegationBias(model) === "gated");
-		const restrained = all.find(model => resolveDelegationBias(model) === "restrained");
+		const gated = all.find(model => resolveEffectiveDelegationBias(model) === "gated");
+		const restrained = all.find(model => resolveEffectiveDelegationBias(model) === "restrained");
 		if (!gated || !restrained) throw new Error("Expected gated and restrained delegation models");
 		const changed = await switchModel(gated, restrained, false, () => ["policy changed"]);
 		expect(changed.rebuilds()).toBe(1);

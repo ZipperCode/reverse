@@ -157,6 +157,7 @@ export class ReverseDynamicEvidenceTool implements AgentTool<
 	readonly parameters = reverseDynamicEvidenceSchema;
 	readonly approval: ToolTier = "read";
 	readonly strict = true;
+	readonly loadMode = "discoverable";
 	private readonly stateRoot?: string;
 
 	constructor(

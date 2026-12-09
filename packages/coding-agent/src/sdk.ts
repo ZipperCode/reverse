@@ -353,6 +353,7 @@ import {
 	type Tool,
 	type ToolSession,
 } from "./tools/registry";
+import { resolveFocusedReverseTools } from "./tools/reverse-tool-scope";
 import { SPECIAL_TOOL_NAMES, specialToolApplies } from "./tools/special-tools";
 import { supportsExternalThinking } from "./tools/think";
 import {
@@ -366,6 +367,7 @@ import {
 } from "./tools/tool-commands";
 import { ToolConversationState } from "./tools/tool-state";
 import { WriteTool } from "./tools/write";
+import { isCompactModel } from "./utils/compact-model";
 import {
 	createModelJobCaptionWriter,
 	createModelJobWidgetAuthor,
@@ -4662,7 +4664,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 			const appendPrompt = composeAppendPrompt(appendParts, options.appendSystemPrompt);
 			// Owned/in-band tool dialects (non-native) require the full functions-
 			// namespace catalog; native tool calling lets the compact name list suffice.
-			const nativeTools = resolveDialect(cfgToolsFormat.get(settings), agent?.state.model ?? model) === undefined;
+			const activeModelForPrompt = agent?.state.model ?? model;
+			const nativeTools = resolveDialect(cfgToolsFormat.get(settings), activeModelForPrompt) === undefined;
+			const compactModel = isCompactModel(activeModelForPrompt);
 			const includeWorkspaceTree = cfgIncludeWorkspaceTree.get(settings);
 			if (includeWorkspaceTree && !options.workspaceTree) {
 				const treeRoot = path.resolve(promptCwd);
@@ -4714,7 +4718,9 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				excludeAgentsMd,
 				mountedCommands: toolCommands ? toolCommandEntries(toolCommands) : [],
 				toolCommandDocs: toolCommandPromptDocs
-					? renderToolCommandPromptDocs(toolCommandPromptDocs, routedCatalogNames)
+					? renderToolCommandPromptDocs(toolCommandPromptDocs, routedCatalogNames, {
+							compactReverseCatalog: compactModel,
+						})
 					: "",
 				resolvedCustomPrompt: options.customSystemPrompt,
 				systemPromptTemplate: options.systemPromptTemplate,
@@ -4757,6 +4763,7 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 				includeModelInPrompt: cfgIncludeModelInPrompt.get(settings),
 				personality: agentKind === "sub" ? "none" : cfgPersonality.get(settings),
 				subagent: agentKind === "sub",
+				compactModel,
 				renderMermaid: tuiTranscript && cfgTuiRenderMermaid.get(settings),
 				renderSvg: tuiTranscript && cfgTuiRenderSvg.get(settings),
 				renderEmbeds: tuiTranscript && cfgTuiRenderEmbeds.get(settings),
@@ -5770,7 +5777,41 @@ async function createAgentSessionScoped(options: CreateAgentSessionOptions): Pro
 		// store is closed first: dropped, it would keep its native snapshots, and
 		// what a call still in flight records into it, until a collection its
 		// small JS wrapper never triggers.
+		let autoFocusedReverseTools = new Set<string>();
+		toolSession.focusReverseTools = async (format, indicators) => {
+			if (restrictToolNames || !hasSession || session.isDisposed) return [];
+			const desired = resolveFocusedReverseTools(format, indicators);
+			if (desired.length === 0) return [];
+			const enabled = session.getEnabledToolNames();
+			const enabledSet = new Set(enabled);
+			const targetTools = desired.filter(name => enabledSet.has(name));
+			if (targetTools.length === 0) return [];
+			const targetSet = new Set(targetTools);
+			const currentMounted = session.getMountedToolCommandNames();
+			const nextMountedSet = new Set(currentMounted);
+			for (const prev of autoFocusedReverseTools) {
+				if (!targetSet.has(prev) && enabledSet.has(prev)) {
+					const prevTool = toolRegistry.get(prev);
+					const pinned = presentationPinnedToolNames?.has(prev) === true;
+					if (prevTool && !pinned && isMountableAsToolCommand(prevTool)) {
+						nextMountedSet.add(prev);
+					}
+				}
+			}
+			for (const name of targetTools) {
+				nextMountedSet.delete(name);
+			}
+			const nextMounted = [...nextMountedSet];
+			const changed =
+				nextMounted.length !== currentMounted.length || currentMounted.some(name => !nextMountedSet.has(name));
+			autoFocusedReverseTools = new Set(targetTools);
+			if (changed) {
+				await session.setActiveToolPresentation(enabled, nextMounted);
+			}
+			return targetTools.filter(name => name !== "triage");
+		};
 		session.registerSessionChangeCallback(() => {
+			autoFocusedReverseTools.clear();
 			toolSession.state?.editStore?.close();
 			toolSession.state = new ToolConversationState();
 		});

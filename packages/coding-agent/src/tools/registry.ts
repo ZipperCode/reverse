@@ -638,6 +638,8 @@ export interface ToolSession {
 	getTelemetry?: () => AgentTelemetryConfig | undefined;
 	/** Return image attachments visible to tools for resolving labels such as `Image #1`. */
 	getImageAttachments?: () => ImageAttachmentEntry[];
+	/** Promote the focused subset of reverse-engineering tools for a detected sample format to top-level native calls. */
+	focusReverseTools?: (format: string, indicators?: readonly string[]) => Promise<readonly string[]>;
 }
 
 export type ToolFactory = (session: ToolSession) => Tool | null | Promise<Tool | null>;

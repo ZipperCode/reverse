@@ -10,7 +10,7 @@ MCP helper services are **not PATH binaries**; configure them through the truste
 This skill is the canonical capability discovery and operating manual for reverse-engineering tools in `reverse`. It enforces a **skill-first, tool-selective** architecture: skills drive investigation goals, hypothesis generation, and evidence verification, while tools act as modular, single-action executors.
 
 ### Tool Invocation & Schema Discovery
-Tools in `reverse` are invoked via `write` to `xd://<tool>` with JSON arguments. Prior to dispatch, inspect tool schema, parameter constraints, and required fields using `read xd://<tool>`.
+Tools in `reverse` are invoked directly when exposed top-level, or as mounted commands inside `bash` (`<tool> [flags]` or `<tool> -j '<json>'`). Before using a mounted command for the first time, inspect its schema and required parameters with `<tool> --help`.
 
 ### Five-Tier Readiness Model
 Capabilities evaluate five readiness tiers:

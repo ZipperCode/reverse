@@ -55,4 +55,4 @@
 ## Modes / Variants
 - Native-only actions (`info`, `strings`, `search`) work with no external tools.
 - `wat` requires `wasm2wat`; the descriptor's install hints come from `skill-tool-catalog.ts` (`brew install wabt`, `apt install wabt`, `choco install wabt`).
-- `loadMode: "discoverable"`, `approval: "read"`, `strict: true`; mounts as `xd://wasm_inspect` when `tools.xdev` is on.
+- `loadMode: "discoverable"`, `approval: "read"`, `strict: true`; mounted as a `bash` tool command (`wasm_inspect --help`) when `tools.commands` is on.

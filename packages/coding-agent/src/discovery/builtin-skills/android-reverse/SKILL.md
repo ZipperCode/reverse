@@ -63,7 +63,7 @@ Read `skill://reverse-lab/references/evidence.md` for artifact formats.
 - **Android Bytecode Deobfuscator (`deobfuscate`)**: BUILT-IN TOOL. Normalizes obfuscated Dalvik bytecode using pluggable backends: `jadx` with `jadx-string-decrypt` plugin (constant folding, string decryption, reflection unrolling), `simplify` (bounded virtual Dalvik execution), and `blackdex` (device unpacking). Outputs complexity reduction metrics and artifact paths.
 ### Tool Execution Guidance & Readiness Protocol
 
-Before invoking any tool via `write` to `xd://<tool>`, inspect its schema and usage rules with `read xd://<tool>`. Emit notices for the current step only without noise.
+Invoke top-level tools directly; for mounted commands inside `bash`, inspect the schema once with `<tool> --help` and pass flags or `-j '<json>'`. Emit notices for the current step only without noise.
 
 Evaluate tools across five distinct readiness tiers:
 1. **`installed`**: Tool binary or package exists on PATH.

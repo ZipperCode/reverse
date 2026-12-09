@@ -298,6 +298,7 @@ export class ElfInspectTool implements AgentTool<typeof elfInspectSchema, ElfIns
 	readonly parameters = elfInspectSchema;
 	readonly description: string;
 	readonly tier: ToolTier = "read";
+	readonly loadMode = "discoverable";
 	readonly #gate: DependencyGate;
 
 	readonly approval = (args: unknown): ToolTier => {
