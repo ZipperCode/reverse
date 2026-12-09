@@ -84,6 +84,10 @@ export const CLI_TRANSLATIONS_ZH_CN: Record<string, string> = {
 	"cli.setup.reverse.jshookmcp.desc": "多领域 JavaScript 分析、CDP 调试、AST 反混淆与网络流量检查 MCP 服务",
 	"cli.setup.reverse.jshookmcp.risk":
 		"运行具有 CDP 与 JavaScript 审查能力的本地 Node.js 进程（AGPL-3.0）。通过带有 search profile 的本地 stdio 运行。",
+	"cli.setup.reverse.zword-mcp.desc":
+		"基于 Rust 的高速二进制反编译与交叉引用 MCP 服务（支持 ELF/PE/Mach-O/IPSW/dyld/DEX/WASM/JVM/CIL，默认 compact 工具集）",
+	"cli.setup.reverse.zword-mcp.risk":
+		"从固定上游源码（sai2fast/zword，Apache-2.0）构建并运行本地 zword-mcp 进程（含最小 Windows 祖先目录 ACL 补丁以统一存放在 reverse 配置目录，同时保留目标目录/文件自身私有 ACL 保护），使用私有 --store、--import-root 路径隔离与 --tools compact。",
 	"cli.setup.reverse.managedInstallationLabel": "内置受管服务安装：",
 	"cli.setup.reverse.managedInstallationDesc": "@jshookmcp/jshook（在 agent 目录中隔离安装的 stdio MCP 服务）",
 	"cli.setup.reverse.managedStatusInstalled": "受管服务包已安装",
@@ -155,6 +159,10 @@ export const CLI_TRANSLATIONS_ZH_CN: Record<string, string> = {
 		"通过 MCP 提供 JavaScript 调试、Hook、AST 反混淆、签名实验与网络协议分析。",
 	"cli.setup.reverse.tool.x64dbg-mcp.description": "x64dbg 自动化与调试 MCP 服务，支持本地 Windows 或跨平台远程分析。",
 	"cli.setup.reverse.tool.ghidra-mcp.description": "Ghidra 软件逆向工程 MCP 服务，支持无头项目分析与反编译。",
+	"cli.setup.reverse.tool.zword-mcp.description":
+		"通过 MCP 提供高速静态反编译、交叉引用、字符串/常量检索与多镜像固件容器分析。",
+	"cli.setup.reverse.tool.cargo.description":
+		"Rust 编译器与 Cargo 包管理器（>= 1.98），用于从源码构建 zword-mcp 等原生 Rust 逆向工具。",
 	"cli.setup.reverse.tool.frida.purpose": "观察应用真实执行路径，追踪函数调用、运行时数据和动态加载的模块。",
 	"cli.setup.reverse.tool.radare2.purpose":
 		"需要无头二进制分析，或 IDA 不可用时，检查导入、符号、字符串及单函数汇编。",
@@ -189,6 +197,8 @@ export const CLI_TRANSLATIONS_ZH_CN: Record<string, string> = {
 		"对 Windows PE 样本进行动态调试、断点追踪与内存分析，支持远程会话连接。",
 	"cli.setup.reverse.tool.ghidra-mcp.purpose":
 		"对目标二进制进行深度反编译、符号分析与交叉引用提取，支持通过项目持久化复用分析结果。",
+	"cli.setup.reverse.tool.zword-mcp.purpose":
+		"快速反编译原生二进制、检索字符串与调用关系，或分析 IPSW/dyld/DEX/WASM 等多格式样本。",
 	"cli.setup.reverse.x64dbg-mcp.risk":
 		"运行本地 Python MCP 桥接进程并通过 ZeroMQ 与 x64dbg 通信。远程调试使用未加密 ZMQ，建议通过私有环回口或 SSH 隧道运行。",
 	"cli.setup.reverse.ghidra-mcp.risk":
@@ -248,6 +258,13 @@ export const CLI_TRANSLATIONS_ZH_CN: Record<string, string> = {
 		"向 NoVmp 提供选定 VM 入口 RVA 和必要的原始映像基址，将真实 VTIL 产物保存到独立目录。",
 	"cli.setup.reverse.capability.vmp_legacy_devirtualization.why":
 		"补充旧版静态分析后端，实验性重编译结果仍需独立行为验证。",
+	"cli.setup.reverse.capability.native_binary_decompilation.name": "原生二进制反编译与交叉引用分析",
+	"cli.setup.reverse.capability.native_binary_decompilation.scenario":
+		"将 ELF、PE、Mach-O、Apple IPSW/dyld 缓存、DEX、JVM、CIL 与 WASM 反编译为带原始字节依据的伪代码并检索交叉引用。",
+	"cli.setup.reverse.capability.native_binary_decompilation.description":
+		"通过 zword-mcp、Ghidra、IDA Pro 或 radare2 提供高速静态反编译、调用者/被调用者交叉引用、字符串检索与固件容器分析。",
+	"cli.setup.reverse.capability.native_binary_decompilation.why":
+		"无需手工逐条反汇编即可在去符号二进制与多镜像固件中恢复函数伪代码、调用图与字符串引用。",
 	"cli.setup.reverse.lief.name": "LIEF 二进制格式分析库",
 	"cli.setup.reverse.sofixer.name": "SoFixer 内存转储修复工具",
 	"cli.setup.reverse.ghidra-findcrypt.name": "Ghidra FindCrypt 加密特征分析器",

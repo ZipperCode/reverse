@@ -47,6 +47,7 @@ import {
 import { CLI_TRANSLATIONS_ZH_CN } from "../i18n/zh-CN/cli";
 import { getJshookMcpServer, inspectJshookMcp } from "../extensibility/jshookmcp-install";
 import { getNativeMcpServer, inspectNativeMcp, type NativeMcpService } from "../extensibility/native-mcp-install";
+import { getZwordMcpServer, inspectZwordMcp } from "../extensibility/zword-mcp-install";
 import { getPortableToolRecipe } from "../extensibility/portable-tool-install";
 import { isProtectionToolId } from "../extensibility/protection-toolchain";
 import { expandTilde } from "../tools/path-utils";
@@ -127,7 +128,7 @@ export interface ReverseServiceStatus {
 	packageManager: string | null;
 	installCommand: string | null;
 	installArgv: readonly string[] | null;
-	installer?: "jshookmcp" | "native-mcp";
+	installer?: "jshookmcp" | "native-mcp" | "zword-mcp";
 	installed?: boolean;
 	riskNote: string;
 	manualUrl: string;
@@ -600,7 +601,7 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 		uncoveredRequirementIds.length > 0
 			? checkToolRequirements(
 					uncoveredRequirementIds.map(id => ({ id, optional: true })),
-					{ platform: requestedPlatform, which, env: deps.env },
+					{ platform: requestedPlatform, which, env: toolProbeEnv },
 				)
 			: [];
 	for (const status of uncoveredStatuses) statusById[status.id] = status;
@@ -642,8 +643,10 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 				desc.id === "x64dbg-mcp" ? "x64dbg" : desc.id === "ghidra-mcp" ? "ghidra" : "radare2";
 			const inspection = inspectNativeMcp(serviceKey, { agentDir: deps.agentDir, env: deps.env });
 			installed = inspection.installed;
+		} else if (desc.installer === "zword-mcp") {
+			const inspection = inspectZwordMcp({ agentDir: deps.agentDir, env: deps.env, platform, which });
+			installed = inspection.installed;
 		}
-
 		// Config presence is checked per scope. `enabled` stays null when the
 		// service is unconfigured: connection state cannot be observed without
 		// starting the server, which inspection never does.
@@ -663,9 +666,11 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 		// Readiness for managed services requires prerequisites (e.g. Node), managed package installed,
 		// and not explicitly disabled. For other services, readiness remains prerequisite-only.
 		const ready =
-			desc.installer === "jshookmcp" || desc.id === "x64dbg-mcp" || desc.id === "ghidra-mcp"
-				? prereqsReady && installed === true && enabled !== false
-				: prereqsReady;
+			desc.installer === "zword-mcp"
+				? installed === true && enabled !== false
+				: desc.installer === "jshookmcp" || desc.id === "x64dbg-mcp" || desc.id === "ghidra-mcp"
+					? prereqsReady && installed === true && enabled !== false
+					: prereqsReady;
 
 		// Readiness means the prerequisite CLI tools exist, not that the server
 		// package is installed. Offer the catalog install command in both states;
@@ -679,7 +684,11 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 			name: desc.name,
 			category: desc.category,
 			description:
-				desc.installer === "jshookmcp" ? t("cli.setup.reverse.jshookmcp.desc", desc.description) : desc.description,
+				desc.installer === "jshookmcp"
+					? t("cli.setup.reverse.jshookmcp.desc", desc.description)
+					: desc.installer === "zword-mcp"
+						? t("cli.setup.reverse.zword-mcp.desc", desc.description)
+						: desc.description,
 			optional: true,
 			license: desc.license,
 			serverName: desc.serverName,
@@ -687,23 +696,36 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 			startCommand:
 				desc.installer === "jshookmcp"
 					? `${getJshookMcpServer({ agentDir: deps.agentDir }).command} ${(getJshookMcpServer({ agentDir: deps.agentDir }).args ?? []).join(" ")}`
-					: desc.installer === "native-mcp"
-						? `${getNativeMcpServer(desc.id === "x64dbg-mcp" ? "x64dbg" : desc.id === "ghidra-mcp" ? "ghidra" : "radare2", { agentDir: deps.agentDir }).command} ${(getNativeMcpServer(desc.id === "x64dbg-mcp" ? "x64dbg" : desc.id === "ghidra-mcp" ? "ghidra" : "radare2", { agentDir: deps.agentDir }).args ?? []).join(" ")}`.trim()
-						: desc.startCommand,
+					: desc.installer === "zword-mcp"
+						? `${getZwordMcpServer({ agentDir: deps.agentDir, env: deps.env, platform, which }).command} ${(getZwordMcpServer({ agentDir: deps.agentDir, env: deps.env, platform, which }).args ?? []).join(" ")}`
+						: desc.installer === "native-mcp"
+							? `${getNativeMcpServer(desc.id === "x64dbg-mcp" ? "x64dbg" : desc.id === "ghidra-mcp" ? "ghidra" : "radare2", { agentDir: deps.agentDir }).command} ${(getNativeMcpServer(desc.id === "x64dbg-mcp" ? "x64dbg" : desc.id === "ghidra-mcp" ? "ghidra" : "radare2", { agentDir: deps.agentDir }).args ?? []).join(" ")}`.trim()
+							: desc.startCommand,
 			configPath: desc.configPath,
 			configPaths,
 			configSnippet:
 				desc.installer === "jshookmcp"
 					? { mcpServers: { [desc.serverName]: getJshookMcpServer({ agentDir: deps.agentDir }) } }
-					: desc.id === "x64dbg-mcp" || desc.id === "ghidra-mcp"
+					: desc.installer === "zword-mcp"
 						? {
 								mcpServers: {
-									[desc.serverName]: getNativeMcpServer(desc.id === "x64dbg-mcp" ? "x64dbg" : "ghidra", {
+									[desc.serverName]: getZwordMcpServer({
 										agentDir: deps.agentDir,
+										env: deps.env,
+										platform,
+										which,
 									}),
 								},
 							}
-						: { ...mcpServerSnippet(desc) },
+						: desc.id === "x64dbg-mcp" || desc.id === "ghidra-mcp"
+							? {
+									mcpServers: {
+										[desc.serverName]: getNativeMcpServer(desc.id === "x64dbg-mcp" ? "x64dbg" : "ghidra", {
+											agentDir: deps.agentDir,
+										}),
+									},
+								}
+							: { ...mcpServerSnippet(desc) },
 			prerequisites,
 			missingPrerequisites,
 			prerequisitesReady: prereqsReady,
@@ -723,9 +745,11 @@ export function checkReverseTools(deps: ReverseSetupDeps = {}): ReverseCheckRepo
 			riskNote:
 				desc.installer === "jshookmcp"
 					? t("cli.setup.reverse.jshookmcp.risk", desc.riskNote)
-					: desc.installer === "native-mcp"
-						? t(`cli.setup.reverse.${desc.id}.risk`, desc.riskNote)
-						: (chosenCmd?.riskNote ?? desc.riskNote),
+					: desc.installer === "zword-mcp"
+						? t("cli.setup.reverse.zword-mcp.risk", desc.riskNote)
+						: desc.installer === "native-mcp"
+							? t(`cli.setup.reverse.${desc.id}.risk`, desc.riskNote)
+							: (chosenCmd?.riskNote ?? desc.riskNote),
 			manualUrl: desc.manualUrl,
 			manualInstructions: manualGuide,
 			hint: desc.installHints?.[platform]?.join(" or "),
@@ -1230,10 +1254,17 @@ function renderServiceTable(report: ReverseCheckReport, write: (text: string) =>
 		let detailStr: string;
 		if (
 			service.ready &&
-			((service.installer !== "native-mcp" && service.installer !== "jshookmcp") || service.installed === true)
+			((service.installer !== "native-mcp" &&
+				service.installer !== "jshookmcp" &&
+				service.installer !== "zword-mcp") ||
+				service.installed === true)
 		) {
 			detailStr = `${chalk.dim(`prerequisites ok: ${service.prerequisites.map(p => p.id).join(", ") || "none"}; ${configStr}`)}`;
-		} else if (service.installer === "jshookmcp" || service.installer === "native-mcp") {
+		} else if (
+			service.installer === "jshookmcp" ||
+			service.installer === "native-mcp" ||
+			service.installer === "zword-mcp"
+		) {
 			const managedStatus = service.installed
 				? t("cli.setup.reverse.managedStatusInstalled", "package installed")
 				: t("cli.setup.reverse.managedStatusMissing", "package not installed");
@@ -1381,16 +1412,21 @@ export async function handleReverseSetup(
 				? `configured in ${service.configuredScopes.join(", ")}${service.enabled === false ? " (disabled)" : ""}`
 				: "not configured";
 			const managedNote =
-				service.installer === "jshookmcp" || service.installer === "native-mcp"
+				service.installer === "jshookmcp" || service.installer === "native-mcp" || service.installer === "zword-mcp"
 					? service.installed
 						? `; ${t("cli.setup.reverse.managedStatusInstalled", "managed package installed")}`
 						: `; ${t("cli.setup.reverse.managedStatusMissing", "managed package not installed")}`
 					: "";
 			const details =
 				service.ready &&
-				((service.installer !== "native-mcp" && service.installer !== "jshookmcp") || service.installed === true)
+				((service.installer !== "native-mcp" &&
+					service.installer !== "jshookmcp" &&
+					service.installer !== "zword-mcp") ||
+					service.installed === true)
 					? `prerequisites ok (${service.prerequisites.map(p => p.id).join(", ") || "none"})${managedNote}; ${config}; connection unverified; start: ${service.startCommand}${service.installCommand ? `; install: ${service.installCommand}` : ""}`
-					: service.installer === "jshookmcp" || service.installer === "native-mcp"
+					: service.installer === "jshookmcp" ||
+						  service.installer === "native-mcp" ||
+						  service.installer === "zword-mcp"
 						? `prerequisites ${service.prerequisitesReady ? "ok" : "missing (" + service.missingPrerequisites.join(", ") + ")"}${managedNote}; ${config} - run: ${APP_NAME} setup reverse ${service.id} --execute`
 						: service.installCommand
 							? `prerequisites missing (${service.missingPrerequisites.join(", ")}); ${config} - install: ${service.installCommand}`
@@ -1724,7 +1760,9 @@ export async function handleReverseSetup(
 		const serviceDesc =
 			service.installer === "jshookmcp"
 				? t("cli.setup.reverse.jshookmcp.desc", service.description)
-				: service.description;
+				: service.installer === "zword-mcp"
+					? t("cli.setup.reverse.zword-mcp.desc", service.description)
+					: service.description;
 		write(`${chalk.dim(serviceDesc)}\n`);
 		if (service.startCommand) {
 			write(`\n${chalk.bold("Start command:")}\n  ${chalk.cyan(service.startCommand)}\n`);

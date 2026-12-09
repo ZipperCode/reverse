@@ -2,7 +2,7 @@
 name: windows-reverse
 description: Windows PE binary and dynamic library reverse engineering specialist. Focuses on PE header triage, IAT auditing, IDA Pro integration, radare2 disassembler, and anti-debug analysis.
 metadata:
-  requiresOptional: radare2, ida, x64dbg-mcp
+  requiresOptional: radare2, ida, x64dbg-mcp, zword-mcp
 ---
 
 # Windows PE Reverse Engineering Specialist
@@ -31,6 +31,7 @@ Read `skill://reverse-lab/references/evidence.md` for report schemas.
 
 - **Primary CLI Disassembler (`radare2`)**: OPTIONAL. Provides headless disassembler analysis, symbol extraction, function graph mapping, and string cross-references (`r2 -qc "iI; iS; ii; is" <pe>`).
 - **Advanced Decompilation Engine (`ida` / `dsm`)**: OPTIONAL. When available with `idalib` (or Ghidra/Binary Ninja via `disassembler.backend`), leverage `read` analysis selectors (`:overview`, `:imports`, `:exports`, `:xrefs:<func|0xaddr>`, `:<func|0xaddr>`, `:<func>:asm`) and `eval`'s `dsm` namespace (`dsm.open`, `db.view`, `db.exec`).
+- **Fast Static PE/PDB Decompiler (`zword-mcp`)**: OPTIONAL. Local Rust MCP server (`zword`) providing fast PE/PE32+ decompilation, PDB symbol lookup, string/constant search, and xrefs (`find_string`, `find_function`, `decompile`, `xrefs`). Install via `reverse setup reverse zword-mcp --execute` or `reverse_capability(action: "install", service: "zword-mcp")`.
 - **Offline Windows API Trace Analysis (`windows_observe`)**: OPTIONAL (Built-in tool). Analyze existing ETW, API Monitor, or structured JSON/NDJSON capture files offline. Supports `inspect` (process/module/category summary), paged `list`/`search` (filtering by PID, module, API, category, direction, time range), and sanitized `export`. It never attaches, injects, or replays; all analysis is read-only.
 - **Interactive Windows Debugger (`native_mcp_session` / `x64dbg-mcp`)**: OPTIONAL. Provides dynamic debugging, register/memory inspection, and breakpoint tracing via managed x64dbg automation.
   - Setup / Panel ID: `x64dbg-mcp` via `reverse setup reverse x64dbg-mcp --execute` or TUI `/setup` → reverse tools. Installs managed Python bridge (`x64dbg_automate[mcp]==0.9.2`) and on Windows optional portable x64dbg with ghost_fungus plugin.

@@ -1,3 +1,4 @@
+import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { prompt, getProjectDir } from "@reverse/utils";
@@ -12,6 +13,8 @@ import {
 	type ReverseCapabilityStatus,
 } from "../extensibility/skill-tool-catalog";
 import { getJshookMcpServer, installJshookMcp, JSHOOK_MCP_SERVER_NAME } from "../extensibility/jshookmcp-install";
+import { getZwordMcpServer, installZwordMcp, ZWORD_MCP_SERVER_NAME } from "../extensibility/zword-mcp-install";
+import { isServerConfigIdentical } from "../extensibility/native-mcp-install";
 import { cfgMcpEnableProjectConfig } from "../mcp/settings";
 import {
 	getMcpServerRuntimeState,
@@ -25,7 +28,7 @@ const reverseCapabilitySchema = type({
 	action: type
 		.enumerated("list", "resolve", "get", "install", "status")
 		.describe(
-			"Capability action: list, resolve or get host capability status; status inspects observable MCP/skill lifecycle states (configured/connected/discovered/targetMatched/executed/succeeded); install provisions the trusted jshookmcp service and registers its MCP tools in this session (write approval required)",
+			"Capability action: list, resolve or get host capability status; status inspects observable MCP/skill lifecycle states (configured/connected/discovered/targetMatched/executed/succeeded); install provisions a trusted managed MCP service (jshookmcp or zword-mcp) and registers its MCP tools in this session (write approval required)",
 		),
 	"capability?": type("string").describe(
 		"Canonical capability ID (e.g. 'apk_unpacking', 'dex_runtime_unpacking', 'dex_codeitem_repair', 'instruction_trace_capture', 'dex_structural_search', 'bytecode_deobfuscation', 'native_cfg_deobfuscation', 'mba_simplification', 'native_path_recovery', 'symbolic_trace_analysis'); list returns all IDs",
@@ -34,9 +37,12 @@ const reverseCapabilitySchema = type({
 	"refresh?": type("boolean").describe(
 		"Bypass cached tool checks when resolving host capabilities (defaults to false)",
 	),
-	"service?": type.enumerated("jshookmcp").describe("Trusted service to install (required for install)"),
+	"service?": type.enumerated("jshookmcp", "zword-mcp").describe("Trusted service to install (required for install)"),
 	"scope?": type.enumerated("user", "project").describe("MCP configuration scope for install (default user)"),
-	"server?": type("string").describe("MCP server name to filter status (e.g. 'jshook', 'unidbg')"),
+	"import_root?": type("string").describe(
+		"Optional import root directory for zword-mcp (defaults to active workspace '.')",
+	),
+	"server?": type("string").describe("MCP server name to filter status (e.g. 'jshook', 'zword', 'unidbg')"),
 	"target?": type("string").describe(
 		"Expected target URL or file path to evaluate against active server bindings in this session",
 	),
@@ -130,28 +136,17 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 		switch (params.action) {
 			case "install": {
 				if (this.session.getPlanModeState?.()?.enabled) {
-					throw new ToolError("Plan mode is read-only. Install jshookmcp after leaving plan mode.");
+					throw new ToolError("Plan mode is read-only. Install managed MCP services after leaving plan mode.");
 				}
-				if (params.service !== "jshookmcp") {
+				if (params.service !== "jshookmcp" && params.service !== "zword-mcp") {
 					throw new ToolError(
-						"install requires service: 'jshookmcp'. Other catalog installers remain interactive.",
+						"install requires service: 'jshookmcp' or 'zword-mcp'. Other catalog installers remain interactive.",
 					);
 				}
 				const manager = this.session.mcpManager;
 				if (this.session.enableMCP === false || !manager) {
-					throw new ToolError("MCP is unavailable in this session. Enable MCP before installing jshookmcp.");
-				}
-				const existingSummary = manager.describeServer(JSHOOK_MCP_SERVER_NAME);
-				const existingConn =
-					"getConnection" in manager ? (manager as MCPManager).getConnection(JSHOOK_MCP_SERVER_NAME) : undefined;
-				if (existingConn && !Bun.deepEquals(existingConn.config, getJshookMcpServer())) {
 					throw new ToolError(
-						"A different jshook MCP configuration is already connected. Resolve the existing server before installing the managed service.",
-					);
-				}
-				if (!existingConn && existingSummary) {
-					throw new ToolError(
-						"A different jshook MCP configuration is already connected. Resolve the existing server before installing the managed service.",
+						`MCP is unavailable in this session. Enable MCP before installing ${params.service}.`,
 					);
 				}
 				const scope = params.scope ?? "user";
@@ -160,7 +155,40 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 						"Project MCP configuration is disabled. Use user scope or enable project MCP discovery before installation.",
 					);
 				}
-				const installed = await installJshookMcp({ cwd: projectDir, scope, signal: abortSignal });
+
+				const isZword = params.service === "zword-mcp";
+				const serverName = isZword ? ZWORD_MCP_SERVER_NAME : JSHOOK_MCP_SERVER_NAME;
+				const resolvedImportRoot =
+					params.import_root && params.import_root.trim().length > 0
+						? path.isAbsolute(params.import_root.trim())
+							? params.import_root.trim()
+							: path.resolve(projectDir, params.import_root.trim())
+						: undefined;
+				const expectedServerConfig = isZword
+					? getZwordMcpServer({ importRoot: resolvedImportRoot })
+					: getJshookMcpServer();
+				const existingSummary = manager.describeServer(serverName);
+				const existingConn =
+					"getConnection" in manager ? (manager as MCPManager).getConnection(serverName) : undefined;
+				if (existingConn && !isServerConfigIdentical(existingConn.config, expectedServerConfig)) {
+					throw new ToolError(
+						`A different ${serverName} MCP configuration is already connected. Resolve the existing server before installing the managed service.`,
+					);
+				}
+				if (!existingConn && existingSummary) {
+					throw new ToolError(
+						`A different ${serverName} MCP configuration is already connected. Resolve the existing server before installing the managed service.`,
+					);
+				}
+
+				const installed = isZword
+					? await installZwordMcp({
+							cwd: projectDir,
+							scope,
+							importRoot: params.import_root,
+							signal: abortSignal,
+						})
+					: await installJshookMcp({ cwd: projectDir, scope, signal: abortSignal });
 				throwIfAborted(abortSignal);
 				// 复用会话的 MCP manager，连接成功后由现有工具刷新回调挂载到当前 agent。
 				if ("connectServers" in manager) {
@@ -181,22 +209,29 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 					const error = loaded.errors.get(installed.serverName);
 					if (error || localMgr.getConnectionStatus(installed.serverName) !== "connected") {
 						throw new ToolError(
-							`jshookmcp was installed and configured at ${installed.configPath}, but session activation failed: ${error ?? "connection incomplete"}`,
+							`${params.service} was installed and configured at ${installed.configPath}, but session activation failed: ${error ?? "connection incomplete"}`,
 						);
 					}
 				} else {
 					const summary = await manager.mountServer(installed.serverName, installed.server);
 					if (summary.status !== "connected") {
 						throw new ToolError(
-							`jshookmcp was installed and configured at ${installed.configPath}, but session activation failed: ${summary.error ?? "connection incomplete"}`,
+							`${params.service} was installed and configured at ${installed.configPath}, but session activation failed: ${summary.error ?? "connection incomplete"}`,
 						);
 					}
 				}
+				const installWarnings =
+					isZword && "warnings" in installed && Array.isArray(installed.warnings) ? installed.warnings : undefined;
+				const warningSuffix =
+					installWarnings && installWarnings.length > 0 ? ` Warnings: ${installWarnings.join(" | ")}` : "";
+				const guidanceText = isZword
+					? `zword-mcp installed and connected. Config: ${installed.configPath}. Use compact tools (import_artifact, find_string, find_function, decompile, xrefs) or discover_tools → invoke_read_tool.${warningSuffix}`
+					: `jshookmcp installed and connected. Config: ${installed.configPath}. Use its search_tools → describe_tool → call_tool flow. Keep one browser controller per target.`;
 				return {
 					content: [
 						{
 							type: "text",
-							text: `jshookmcp installed and connected. Config: ${installed.configPath}. Use its search_tools → describe_tool → call_tool flow. Keep one browser controller per target.`,
+							text: guidanceText,
 						},
 					],
 					details: {
@@ -206,6 +241,7 @@ export class ReverseCapabilityTool implements AgentTool<typeof reverseCapability
 							serverName: installed.serverName,
 							tools: installed.tools,
 							connected: true,
+							...(installWarnings && installWarnings.length > 0 ? { warnings: installWarnings } : {}),
 						},
 					},
 				};

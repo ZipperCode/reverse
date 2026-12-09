@@ -459,6 +459,7 @@ const MCP_META_TOOL_NAMES: ReadonlySet<string> = new Set([
 	"deactivate_tools",
 	"activate_domain",
 	"coverage_report",
+	"discover_tools",
 ]);
 
 interface InspectedPayloadOutcome {
@@ -517,13 +518,18 @@ function inspectPayloadTree(payload: unknown, depth = 0): InspectedPayloadOutcom
 	if (outcome.innerSuccess === null) {
 		if (obj.success === true || obj.ok === true || obj.allPassed === true) {
 			outcome.innerSuccess = true;
+		} else if (obj.status === "ok" || obj.status === "complete") {
+			outcome.innerSuccess = true;
 		} else if (typeof obj.returncode === "number" && obj.returncode === 0) {
 			outcome.innerSuccess = true;
 		} else if (typeof obj.exitCode === "number" && obj.exitCode === 0) {
 			outcome.innerSuccess = true;
 		}
 	}
-
+	if (!outcome.target) {
+		if (typeof obj.path === "string") outcome.target = obj.path;
+		else if (typeof obj.binary_id === "string") outcome.target = obj.binary_id;
+	}
 	if (obj.result && typeof obj.result === "object") {
 		const child = inspectPayloadTree(obj.result, depth + 1);
 		if (child.innerSuccess !== null && outcome.innerSuccess === null) outcome.innerSuccess = child.innerSuccess;
@@ -561,7 +567,11 @@ function recordExecutionOutcome(
 
 	let concreteToolName = toolName;
 	let concreteArgs = args;
-	if (toolName === "call_tool" && args && typeof args === "object") {
+	if (
+		(toolName === "call_tool" || toolName === "invoke_tool" || toolName === "invoke_read_tool") &&
+		args &&
+		typeof args === "object"
+	) {
 		if ("name" in args && typeof args.name === "string") {
 			concreteToolName = args.name;
 		}
@@ -596,10 +606,14 @@ function recordExecutionOutcome(
 					? concreteArgs.targetPath
 					: "library" in concreteArgs
 						? concreteArgs.library
-						: (concreteToolName === "browser_navigate" || concreteToolName === "page_navigate") &&
-							  "url" in concreteArgs
-							? concreteArgs.url
-							: undefined;
+						: "path" in concreteArgs
+							? concreteArgs.path
+							: "binary_id" in concreteArgs
+								? concreteArgs.binary_id
+								: (concreteToolName === "browser_navigate" || concreteToolName === "page_navigate") &&
+									  "url" in concreteArgs
+									? concreteArgs.url
+									: undefined;
 		if (typeof targetVal === "string") target = targetVal;
 	}
 

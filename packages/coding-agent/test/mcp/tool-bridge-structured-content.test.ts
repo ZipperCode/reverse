@@ -356,3 +356,47 @@ describe("MCP bridge binary media", () => {
 		expect(text).toContain("[Resource: waplugin://media/42.ogg (audio/ogg, 22 bytes) saved to");
 	});
 });
+
+describe("zword MCP compact tool tracking", () => {
+	it("tracks invoke_read_tool target and status while keeping discover_tools as a meta-tool", async () => {
+		const context = {} as CustomToolContext;
+		const connection = {
+			name: "zword",
+			_source: { provider: "reverse", providerName: "reverse" },
+			transport: {
+				request: async (_method: string, params: { name: string }) => {
+					if (params.name === "discover_tools") {
+						return { content: [{ type: "text", text: JSON.stringify({ status: "ok", tools: [] }) }] };
+					}
+					return {
+						content: [
+							{
+								type: "text",
+								text: JSON.stringify({ status: "ok", binary_id: "sha256:abc", path: "sample.exe" }),
+							},
+						],
+					};
+				},
+			},
+		} as unknown as MCPServerConnection;
+
+		const discoverTool = new MCPTool(connection, { name: "discover_tools", inputSchema: { type: "object" } });
+		await discoverTool.execute("call-discover", { query: "kernelcache" }, undefined, context);
+		let state = getMcpServerRuntimeState("zword", context);
+		expect(state?.targetMatched).toBe(false);
+		expect(state?.lastExecution?.tool).toBe("discover_tools");
+
+		const invokeTool = new MCPTool(connection, { name: "invoke_read_tool", inputSchema: { type: "object" } });
+		await invokeTool.execute(
+			"call-invoke",
+			{ name: "find_string", arguments: { path: "sample.exe", text: "hello" } },
+			undefined,
+			context,
+		);
+		state = getMcpServerRuntimeState("zword", context);
+		expect(state?.targetMatched).toBe(true);
+		expect(state?.target).toBe("sample.exe");
+		expect(state?.lastExecution?.tool).toBe("find_string");
+		expect(state?.lastExecution?.innerSuccess).toBe(true);
+	});
+});

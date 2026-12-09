@@ -14,6 +14,7 @@ import type { MCPServerConfig } from "../mcp/types";
 import type { PackageInstallCommand, SkillToolPlatform, ToolCategory, ToolUsageGuide } from "./skill-tool-catalog";
 import { getJshookMcpServer } from "./jshookmcp-install";
 import { getNativeMcpServer } from "./native-mcp-install";
+import { getZwordMcpServer } from "./zword-mcp-install";
 
 export type McpServiceTransport = "stdio" | "http" | "sse";
 
@@ -58,7 +59,7 @@ export interface McpServiceDescriptor {
 	/** Canonical model-facing usage guidance. */
 	usage: ToolUsageGuide;
 	/** Dedicated installer helper identifier for services with custom lifecycle. */
-	installer?: "jshookmcp" | "native-mcp";
+	installer?: "jshookmcp" | "native-mcp" | "zword-mcp";
 }
 
 /** Config path hint shown by setup panels and the guide skill. */
@@ -372,6 +373,62 @@ export const MCP_SERVICE_CATALOG: Readonly<Record<string, McpServiceDescriptor>>
 				{
 					description: "Directly execute deobfuscation without full activation",
 					command: 'call_tool(name: "deobfuscate", arguments: { code: "...", unpack: true })',
+				},
+			],
+		},
+	},
+
+	"zword-mcp": {
+		id: "zword-mcp",
+		name: "zword MCP",
+		category: "decompiler",
+		description:
+			"Fast Rust binary analysis and decompilation MCP server (ELF, PE, Mach-O, IPSW, dyld cache, DEX, WASM, JVM, CIL) with byte-backed pseudocode and compact tool catalog",
+		optional: true,
+		installer: "zword-mcp",
+		requires: ["cargo"],
+		manualUrl: "https://github.com/sai2fast/zword",
+		docsUrl: "https://github.com/sai2fast/zword/blob/main/docs/agent-workflow.md",
+		license: "Apache-2.0",
+		get startCommand() {
+			const server = getZwordMcpServer();
+			return `${server.command} ${(server.args ?? []).join(" ")}`;
+		},
+		serverName: "zword",
+		get server() {
+			return getZwordMcpServer();
+		},
+		configPath: MCP_CONFIG_PATH_HINT,
+		installHints: {
+			darwin: ["reverse setup reverse zword-mcp --execute"],
+			linux: ["reverse setup reverse zword-mcp --execute"],
+			win32: ["reverse setup reverse zword-mcp --execute"],
+		},
+		manualInstructions: {
+			darwin:
+				"Install Rust >= 1.98 and Xcode Command Line Tools, then run 'reverse setup reverse zword-mcp --execute' or 'cargo install --locked --git https://github.com/sai2fast/zword --bin zword --bin zword-mcp'.",
+			linux: "Install Rust >= 1.98 and a C linker (build-essential/gcc), then run 'reverse setup reverse zword-mcp --execute' or 'cargo install --locked --git https://github.com/sai2fast/zword --bin zword --bin zword-mcp'.",
+			win32: "Install Rust >= 1.98 and Visual Studio C++ Build Tools (or MinGW-w64), then run 'reverse setup reverse zword-mcp --execute' or 'cargo install --locked --git https://github.com/sai2fast/zword --bin zword --bin zword-mcp'.",
+		},
+		riskNote:
+			"Builds and runs a local Apache-2.0 Rust MCP server (zword-mcp) from pinned upstream source (sai2fast/zword) with a minimal Windows ancestor-ACL patch so store/state directories stay unified under reverse's profile directory while keeping target directory/file ACL protection. Uses --store, --import-root confinement, and --tools compact.",
+		usage: {
+			canonical:
+				"find_string / find_function -> decompile -> read_decompilation / xrefs / discover_tools -> invoke_read_tool",
+			whenToUse:
+				"Fast static decompilation, cross-references, string/constant search, and multi-image container inspection (ELF, PE, Mach-O, IPSW, dyld shared cache, DEX, WASM, JVM, CIL).",
+			prerequisites: ["cargo"],
+			outputLimits:
+				"Uses --tools compact (19 core tools + discover_tools/invoke_read_tool/invoke_tool). Retain returned binary_id/artifact IDs and page read_decompilation instead of dumping whole binaries.",
+			fallback: "ghidra_inspect, r2_inspect, or native triage when zword-mcp is unavailable.",
+			examples: [
+				{
+					description: "Find code referencing a string and preview decompilation",
+					command: 'find_string(path: "target.bin", text: "Invalid license", decompile_rows: 1)',
+				},
+				{
+					description: "Discover specialized tools (e.g. kernelcache, dyld, dex) in compact mode",
+					command: 'discover_tools(query: "kernelcache")',
 				},
 			],
 		},

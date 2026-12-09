@@ -61,6 +61,13 @@ import {
 	isServerConfigIdentical,
 	type NativeMcpService,
 } from "./native-mcp-install";
+import {
+	getZwordInstallDir,
+	getZwordMcpServer,
+	inspectZwordMcp,
+	installZwordMcp,
+	ZWORD_SOURCE_COMMIT,
+} from "./zword-mcp-install";
 import { getPortableToolRecipe, installPortableTool } from "./portable-tool-install";
 import { getVmpToolUnsupportedReason, installTritonVenv, type VmpToolId } from "./vmp-toolchain";
 import { installLiefVenv } from "./lief-install";
@@ -118,6 +125,7 @@ export interface ReverseInstallStep {
 		| "portable"
 		| "unidbg"
 		| "native-mcp"
+		| "zword-mcp"
 		| "triton"
 		| "pip"
 		| "lief"
@@ -876,7 +884,7 @@ export function getReverseInstallPlan(
 			};
 		}
 
-		if (service.installer === "native-mcp") {
+		if (service.installer === "native-mcp" || service.installer === "zword-mcp") {
 			// Preflight check: 提前校验配置文件中的禁用列表与冲突配置，避免在已被禁用或配置冲突时盲目规划与安装
 			const projectConfig = readMcpConfigFileSync(path.join(options.cwd ?? getProjectDir(), ".reverse", "mcp.json"));
 			const userConfig = readMcpConfigFileSync(path.join(options.agentDir ?? getAgentDir(), "mcp.json"));
@@ -893,10 +901,18 @@ export function getReverseInstallPlan(
 					reason: `MCP server "${service.serverName}" is currently disabled in MCP config. Re-enable it before installing.`,
 				};
 			}
-			const targetServerConfig = getNativeMcpServer(
-				service.id === "x64dbg-mcp" ? "x64dbg" : service.id === "ghidra-mcp" ? "ghidra" : "radare2",
-				{ agentDir: options.agentDir },
-			);
+			const targetServerConfig =
+				service.installer === "zword-mcp"
+					? getZwordMcpServer({
+							agentDir: options.agentDir,
+							env: options.env,
+							platform,
+							which,
+						})
+					: getNativeMcpServer(
+							service.id === "x64dbg-mcp" ? "x64dbg" : service.id === "ghidra-mcp" ? "ghidra" : "radare2",
+							{ agentDir: options.agentDir },
+						);
 			const existingServer =
 				projectConfig?.mcpServers?.[service.serverName] ?? userConfig?.mcpServers?.[service.serverName];
 			if (existingServer && !isServerConfigIdentical(existingServer, targetServerConfig)) {
@@ -910,15 +926,22 @@ export function getReverseInstallPlan(
 			}
 		}
 
-		// Recursively plan prerequisite tools (e.g. node for jshook/playwright, radare2 for r2mcp)
+		const zwordInspection =
+			service.installer === "zword-mcp"
+				? inspectZwordMcp({ agentDir: options.agentDir, env: options.env, platform, which })
+				: null;
+
+		// Recursively plan prerequisite tools (e.g. node for jshook/playwright, radare2 for r2mcp, cargo for zword-mcp build)
 		let prereqsOk = true;
-		for (const reqId of service.requires) {
-			const reqStatus = statusById[reqId];
-			if (!reqStatus || reqStatus.status !== "installed") {
-				if (!planTool(reqId)) {
-					missingDependencies.push(reqId);
-					prereqsOk = false;
-					break;
+		if (!(service.installer === "zword-mcp" && zwordInspection?.installed)) {
+			for (const reqId of service.requires) {
+				const reqStatus = statusById[reqId];
+				if (!reqStatus || reqStatus.status !== "installed") {
+					if (!planTool(reqId)) {
+						missingDependencies.push(reqId);
+						prereqsOk = false;
+						break;
+					}
 				}
 			}
 		}
@@ -926,6 +949,25 @@ export function getReverseInstallPlan(
 		if (!prereqsOk) {
 			canInstall = false;
 			reason = `Required prerequisites cannot be automatically installed on ${platform}: ${missingDependencies.join(", ")}.`;
+		} else if (service.installer === "zword-mcp") {
+			canInstall = true;
+			const installDir = getZwordInstallDir(options.agentDir);
+			steps.push({
+				id: service.id,
+				name: service.name,
+				kind: "mcp",
+				packageManager: zwordInspection?.installed ? "managed" : "cargo",
+				command: zwordInspection?.installed
+					? `${APP_NAME} setup reverse zword-mcp --execute (verify & configure existing binary)`
+					: `${APP_NAME} setup reverse zword-mcp --execute (cargo build commit ${ZWORD_SOURCE_COMMIT.slice(0, 12)})`,
+				argv: [APP_NAME, "setup", "reverse", "zword-mcp", "--execute"],
+				riskNote: zwordInspection?.installed
+					? `Verifies existing zword-mcp binary and configures ${installDir}. ${service.riskNote}`
+					: `Builds zword and zword-mcp from pinned upstream source (${ZWORD_SOURCE_COMMIT.slice(0, 12)}) into ${installDir}. ${service.riskNote}`,
+				isDependency: false,
+				installer: "zword-mcp",
+				manualInstructions: service.manualInstructions[platform],
+			});
 		} else if (service.installer === "jshookmcp") {
 			canInstall = true;
 			const installDir = getJshookInstallDir(options.agentDir);
@@ -1053,7 +1095,14 @@ export function getReverseInstallPlan(
 
 	// 确认界面必须展示实际的覆盖配置；执行前再比对，避免审核后切换到另一条启动命令。
 	for (const step of steps) {
-		if (step.kind !== "mcp" || step.id === "jshookmcp" || step.installer === "native-mcp") continue;
+		if (
+			step.kind !== "mcp" ||
+			step.id === "jshookmcp" ||
+			step.installer === "native-mcp" ||
+			step.installer === "zword-mcp" ||
+			step.id === "zword-mcp"
+		)
+			continue;
 		const service = getMcpService(step.id)!;
 		const projectConfig = readMcpConfigFileSync(path.join(options.cwd ?? getProjectDir(), ".reverse", "mcp.json"));
 		const userConfig = readMcpConfigFileSync(path.join(options.agentDir ?? getAgentDir(), "mcp.json"));
@@ -1252,6 +1301,18 @@ export async function installReverseItem(
 				`${JSHOOK_PACKAGE_NAME}@${JSHOOK_PACKAGE_VERSION}`,
 				`${WEBCRACK_PACKAGE_NAME}@${WEBCRACK_PACKAGE_VERSION}`,
 			];
+			if (
+				!step.argv ||
+				step.argv.length !== expectedArgv.length ||
+				!step.argv.every((v, i) => v === expectedArgv[i])
+			) {
+				return {
+					success: false,
+					message: `Untrusted installation command for ${step.name}: argv does not match managed installer definition.`,
+				};
+			}
+		} else if (step.id === "zword-mcp" || step.installer === "zword-mcp") {
+			const expectedArgv = [APP_NAME, "setup", "reverse", "zword-mcp", "--execute"];
 			if (
 				!step.argv ||
 				step.argv.length !== expectedArgv.length ||
@@ -1921,6 +1982,75 @@ export async function installReverseItem(
 							`MCP service ${step.name} installed and configured successfully (config: ${installed.configPath}, tools: ${installed.tools.join(", ")}).`,
 							{ name: step.name, path: installed.configPath, tools: installed.tools.join(", ") },
 						),
+					};
+				} catch (err: unknown) {
+					const msg = err instanceof Error ? err.message : String(err);
+					return {
+						success: false,
+						message: t(
+							"cli.setup.reverse.serviceInstallFailed",
+							`MCP service ${step.name} installation failed: ${msg}`,
+							{ name: step.name, error: msg },
+						),
+					};
+				}
+			} else if (step.id === "zword-mcp" || step.installer === "zword-mcp") {
+				try {
+					const installed = await installZwordMcp({
+						cwd: options.cwd ?? getProjectDir(),
+						agentDir: options.agentDir,
+						scope: "user",
+						env: options.env,
+						platform,
+						which,
+						fetch: options.fetch,
+						onChunk: options.onChunk,
+						signal: options.signal,
+					});
+
+					let activated = false;
+					if (options.mcpManager) {
+						const loaded = await options.mcpManager.connectServers(
+							{ [installed.serverName]: installed.server },
+							{
+								[installed.serverName]: {
+									provider: "reverse",
+									providerName: "reverse",
+									path: installed.configPath,
+									level: "user",
+								},
+							},
+							undefined,
+							installed.server.timeout ?? 120_000,
+						);
+						const connectError = loaded.errors.get(installed.serverName);
+						if (connectError || options.mcpManager.getConnectionStatus(installed.serverName) !== "connected") {
+							return {
+								success: false,
+								message: t(
+									"cli.setup.reverse.serviceInstallFailed",
+									`MCP service ${step.name} installed, but session connection failed: ${connectError ?? "connection incomplete"}`,
+									{ name: step.name, error: connectError ?? "connection incomplete" },
+								),
+							};
+						}
+						await options.session?.refreshMCPTools(options.mcpManager.getTools());
+						activated = true;
+					}
+
+					const baseMessage = t(
+						"cli.setup.reverse.serviceInstallSuccess",
+						`MCP service ${step.name} installed and configured successfully (config: ${installed.configPath}, tools: ${installed.tools.join(", ")}).`,
+						{ name: step.name, path: installed.configPath, tools: installed.tools.join(", ") },
+					);
+					const warningSuffix =
+						installed.warnings && installed.warnings.length > 0
+							? ` Warnings: ${installed.warnings.join(" | ")}`
+							: "";
+					return {
+						success: true,
+						activated,
+						message: `${baseMessage}${warningSuffix}`,
 					};
 				} catch (err: unknown) {
 					const msg = err instanceof Error ? err.message : String(err);

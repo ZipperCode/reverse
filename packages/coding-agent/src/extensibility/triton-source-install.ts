@@ -165,6 +165,7 @@ export async function runSubprocess(
 	options?: {
 		cwd?: string;
 		env?: Record<string, string | undefined>;
+		passthroughEnv?: Record<string, string | undefined>;
 		onChunk?: (chunk: string) => void;
 		signal?: AbortSignal;
 		timeoutMs?: number;
@@ -188,7 +189,9 @@ export async function runSubprocess(
 	try {
 		child = child_process.spawn(argv[0], argv.slice(1), {
 			cwd: options?.cwd,
-			env: buildSubprocessEnv(options?.env),
+			env: options?.passthroughEnv
+				? { ...buildSubprocessEnv(options?.env), ...options.passthroughEnv }
+				: buildSubprocessEnv(options?.env),
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: !isWindows,
 		});

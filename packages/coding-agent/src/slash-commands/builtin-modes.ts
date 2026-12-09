@@ -1145,7 +1145,10 @@ async function showItemDetails(
 						: (currentItem.riskNote ?? undefined),
 				});
 			} else {
-				const isManaged = currentItem.installer === "jshookmcp" || currentItem.installer === "native-mcp";
+				const isManaged =
+					currentItem.installer === "jshookmcp" ||
+					currentItem.installer === "native-mcp" ||
+					currentItem.installer === "zword-mcp";
 				const isInstalled = currentItem.installed === true;
 				options.push({
 					label: isManaged

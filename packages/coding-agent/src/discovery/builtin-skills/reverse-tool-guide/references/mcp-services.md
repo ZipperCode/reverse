@@ -2,7 +2,7 @@
 
 Optional MCP servers that extend the CLI toolchain with persistent sessions. They are **not PATH binaries** and `reverse setup reverse --json` reports three independent states:
 
-- `prerequisitesReady` — catalogued prerequisite CLI tools were found. `ready` is prerequisite-only for launch-on-demand services; managed jshookmcp also requires `installed: true` and an entry that is not explicitly disabled. Neither field means connected.
+- `prerequisitesReady` — catalogued prerequisite CLI tools were found. `ready` is prerequisite-only for launch-on-demand services; managed `jshookmcp` also requires `installed: true` and an entry that is not explicitly disabled, while managed `zword-mcp` requires `installed: true` and an entry that is not explicitly disabled. Neither field means connected.
 - `configured` / `configuredScopes` — an `mcpServers[serverName]` entry exists in the resolved project and/or user config. `enabled` reflects the entry's disabled state (`null` when unconfigured).
 - `connection` — always `"unknown"`: inspection is read-only and never starts the server or performs an MCP handshake.
 
@@ -102,6 +102,16 @@ For static MCP configuration, merge snippets into config paths. For native debug
 - **License**: upstream AGPL-3.0-only, installed as an external service; source is not copied into reverse. Review obligations before redistribution or providing modified services to others.
 - **Limits**: reverse currently does not advertise MCP sampling; client-sampling-dependent LLM suggestions are unavailable. The main agent can reason about deterministic tool outputs directly.
 
+## 5b. zword-mcp — fast Rust binary decompilation and cross-references
+
+- **Setup**: `reverse setup reverse zword-mcp --execute`, or `/setup` → reverse toolchain → zword-mcp → install.
+- **Agent installation**: `reverse_capability(action: "install", service: "zword-mcp")`; `scope: "project"` and optional `import_root` are supported. Obtain authorization for installation first.
+- **Runtime**: builds `zword` and `zword-mcp` from pinned upstream source (`sai2fast/zword`, Rust >= 1.98 + C linker) into `<agentDir>/tools/zword-mcp/bin`, or reuses an existing `zword-mcp` binary on `PATH` / `ZWORD_MCP_PATH`.
+- **Defaults**: local stdio MCP named `zword`, `--tools compact` (19 core tools + `discover_tools` / `invoke_read_tool` / `invoke_tool`), private `--store` directory (`%LOCALAPPDATA%\reverse\zword-store` on Windows, `<agentDir>/tools/zword-mcp/store` on Unix), and `--import-root .` (active workspace).
+- **Dispatch**: call `find_string`, `find_function`, `decompile`, `read_decompilation`, `xrefs`, `callers`, `callees`, or `inspect_artifact` directly; use `discover_tools` → `invoke_read_tool` for specialized Apple/firmware/bytecode tools (`kernelcache`, `dyld`, `dex`, `cil`, `jvm`, `wasm`). Retain returned `binary_id` and artifact IDs across calls.
+- **License**: upstream Apache-2.0, installed out-of-process.
+- **Fallback**: `ghidra_inspect`, `r2_inspect`, or native `triage` when `zword-mcp` is unavailable.
+
 ## 6. Unidbg Integration Note (Manual Maven Java Harness)
 
 - **Upstream Status**: Upstream `zhkl0228/unidbg` is a Java library, not a standalone pre-packaged CLI server executable. While unidbg supports MCP via `McpToolkit` within a running JVM debugger session, it requires manual Java project integration.
@@ -159,8 +169,8 @@ Reverse provides built-in Frida trace templates for `frida(action: "trace", ...)
    - `target matched`: Target binary, PID, or SHA256 verified inside the engine (e.g. x64dbg memory map, Ghidra `get_program_info` hash, radare2 `open_file`).
    - `executed verified`: Concrete inspection or debugger commands executed with verified results recorded in EvidenceStore.
 3. `reverse setup reverse <service-id>` — read the start command and exact snippet.
-4. For jshookmcp, run its confirmed setup installation; the installer verifies and writes configuration. For other services, merge the displayed snippet or use `native_mcp_session`.
-5. In search-mode MCP (jshook), follow the sequence: `search_tools` → `describe_tool` → `activate_tools` → `call_tool`. If the activation budget is exhausted, call `deactivate_tools` to free unneeded tools before retrying.
+4. For `jshookmcp` and `zword-mcp`, run their confirmed setup installation; the installer verifies and writes configuration. For other services, merge the displayed snippet or use `native_mcp_session`.
+5. In search/compact-mode MCP (`jshook` / `zword`), follow `search_tools` → `describe_tool` → `activate_tools` → `call_tool` (for `jshook`, freeing unused tools with `deactivate_tools` if needed) or `discover_tools` → `invoke_read_tool` / `invoke_tool` (for `zword`).
 6. Retain single-owner control for stateful targets, emulators, debuggers, and browser controllers; delegate only independent, bounded sub-tasks.
 7. If the server fails or target is unmatched, keep the equivalent CLI fallback in the loop with a brief verifiable rationale rather than blocking the analysis.
 8. **Host Verification Claim Limits**: Current development host (macOS darwin arm64) has no Windows host / x64dbg smoke and no live Ghidra backend smoke; Frida native tracing was verified using local C ABI fixtures (`mock_RegisterNatives`), not Android `libart.so` on real devices.

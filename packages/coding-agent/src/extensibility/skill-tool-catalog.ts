@@ -2907,6 +2907,60 @@ export const SKILL_TOOL_CATALOG: Readonly<Record<string, SkillToolDescriptor>> =
 		},
 	},
 
+	cargo: {
+		id: "cargo",
+		name: "Rust Toolchain (cargo / rustc)",
+		category: "system",
+		systemTool: true,
+		description:
+			"Rust compiler and Cargo package manager (>= 1.98) used to build native Rust reverse tools such as zword-mcp",
+		optional: true,
+		binaries: ["cargo"],
+		secondary: ["rustc"],
+		searchPaths: {
+			darwin: ["~/.cargo/bin", ...UNIX_SEARCH_PATHS],
+			linux: ["~/.cargo/bin", ...UNIX_SEARCH_PATHS],
+			win32: ["${USERPROFILE}/.cargo/bin"],
+		},
+		installHints: {
+			darwin: ["brew install rust"],
+			linux: ["apt install -y cargo rustc"],
+			win32: ["winget install -e --id Rustlang.Rustup"],
+		},
+		manualUrl: "https://rustup.rs",
+		manualInstructions: {
+			darwin: "Install Rust >= 1.98 via rustup (https://rustup.rs) or Homebrew ('brew install rust').",
+			linux: "Install Rust >= 1.98 via rustup (https://rustup.rs) or your distribution package manager.",
+			win32: "Install Rust >= 1.98 via rustup (https://rustup.rs) or 'winget install -e --id Rustlang.Rustup' with MSVC Build Tools.",
+		},
+		installCommands: {
+			darwin: [
+				{
+					manager: "brew",
+					command: "brew install rust",
+					argv: ["brew", "install", "rust"],
+					riskNote: "Installs Rust (rustc and cargo) via Homebrew.",
+				},
+			],
+			linux: [
+				{
+					manager: "apt",
+					command: "apt install -y cargo rustc",
+					argv: ["apt", "install", "-y", "cargo", "rustc"],
+					riskNote: "Installs cargo and rustc via apt. Requires root/sudo; verify rustc >= 1.98 for zword.",
+				},
+			],
+			win32: [
+				{
+					manager: "winget",
+					command: "winget install -e --id Rustlang.Rustup",
+					argv: ["winget", "install", "-e", "--id", "Rustlang.Rustup"],
+					riskNote: "Installs rustup via winget. Requires MSVC Build Tools or MinGW-w64 linker.",
+				},
+			],
+		},
+	},
+
 	triton: {
 		id: "triton",
 		name: "Triton Binary Analysis",
@@ -4428,6 +4482,23 @@ export const CAPABILITY_CATALOG: Readonly<Record<string, CapabilityDescriptor>> 
 		fallbacks: ["ghidra_inspect", "strings", "r2_inspect"],
 		setupCommand: "reverse setup reverse ghidra-findcrypt",
 		postInstallInvocation: 'ghidra_inspect(action: "findcrypt", path: "<target.so>")',
+	},
+	native_binary_decompilation: {
+		id: "native_binary_decompilation",
+		name: "Native Binary Decompilation & Cross-Reference Analysis",
+		category: "decompiler",
+		scenario:
+			"Decompile ELF, PE, Mach-O, Apple IPSW/dyld cache, DEX, JVM, CIL, and WASM binaries into byte-backed pseudocode with fast cross-references and string search.",
+		description:
+			"Provides fast static decompilation, caller/callee cross-references, string/constant search, and firmware/archive inspection via zword-mcp, Ghidra, IDA Pro, or radare2.",
+		why: "Recovers function pseudocode, call graphs, and string references across stripped binaries and multi-image firmware containers without manual disassembly.",
+		recommendedNativeTool: "triage",
+		optionalExternalTools: ["zword-mcp", "ghidra", "ida", "radare2"],
+		prerequisites: [],
+		fallbacks: ["triage", "binary_metadata_inspect", "readelf", "strings"],
+		setupCommand: "reverse setup reverse zword-mcp --execute",
+		postInstallInvocation:
+			"zword MCP find_string / find_function / decompile / xrefs (or discover_tools -> invoke_read_tool)",
 	},
 	dex_runtime_unpacking: {
 		id: "dex_runtime_unpacking",
