@@ -40,6 +40,7 @@ import { resolveToolWireName } from "../utils/tool-wire-name";
 import { resolveToolTier, type ToolTier } from "./approval";
 import type { Tool } from "./index";
 import { renderError, ToolAbortError } from "./tool-errors";
+import type { PrerequisiteConstraintBlock } from "../session/prerequisite-constraints";
 
 /**
  * Discoverable built-ins that stay top-level even when tool commands are
@@ -135,6 +136,12 @@ export interface ToolCommandState {
 	readonly resolve?: (name: string) => Tool | undefined;
 	/** Optional execution-only decorator, such as the ACP permission gate. */
 	decorateExecution?(tool: Tool): Tool;
+	/** Optional prerequisite constraint check shared with direct session tool calls. */
+	checkPrerequisite?: (
+		toolName: string,
+		args: Record<string, unknown>,
+		toolCallId: string,
+	) => Promise<PrerequisiteConstraintBlock | undefined>;
 }
 
 /** Tool that hosts tool commands: mounted tools run as commands inside its shell. */
@@ -438,6 +445,14 @@ export async function dispatchToolCommand(
 		}
 
 		const validated = validateToolCommandArgs(canonical, args, toolCallId);
+		const prerequisiteBlock = await state.checkPrerequisite?.(canonical.name, validated, toolCallId);
+		if (prerequisiteBlock) {
+			const details = { prerequisiteConstraint: prerequisiteBlock, unexecuted: true, executed: false };
+			return {
+				result: { content: [{ type: "text", text: prerequisiteBlock.reason }], details, isError: true },
+				dispatch: { ...dispatch, args: validated, exitCode: 1, inner: details },
+			};
+		}
 		// Record the wrapped tool's approval tier so the prewalk coordinator can
 		// tell a read-only command (e.g. `lsp` navigation) from a real workspace
 		// mutation. Best-effort: a throwing approval leaves the tier absent

@@ -636,7 +636,7 @@ describe("adb_observe screencap artifacts", () => {
 			expect(details.mimeType).toBe("image/png");
 
 			const text = textOf(result);
-			expect(text).toContain("artifact://shot-1");
+			expect(text).toContain("local://shot-1.log");
 			expect(text).toContain(artifactPath);
 			expect(text).not.toContain(PNG_BYTES.toString("binary"));
 			expect(text).not.toContain("IHDR");

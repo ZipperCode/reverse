@@ -13,7 +13,7 @@
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { type } from "@reverse/reversetype";
-import { isRecord } from "@reverse/utils";
+import { isRecord, parseSpillUrl } from "@reverse/utils";
 import { classifyEditRejection, extractEditErrorKind } from "../edit/error-kind";
 import { SESSION_EXIT_CUSTOM_TYPE, TOOL_EXECUTION_START_CUSTOM_TYPE } from "./exit-diagnostics";
 import { currentRuntimeIdentity, type RuntimeIdentity } from "./runtime-identity";
@@ -823,7 +823,7 @@ class MetricsAccumulator {
 		const target = pathArg ?? sourceVal;
 		if (this.compactionCount > 0) {
 			this.postCompactionReadCount++;
-			if (target?.startsWith("artifact://")) {
+			if (target?.startsWith("artifact://") || (target !== undefined && parseSpillUrl(target) !== undefined)) {
 				this.postCompactionArtifactReadCount++;
 			}
 		}

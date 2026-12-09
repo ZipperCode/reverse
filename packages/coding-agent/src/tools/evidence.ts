@@ -1,6 +1,6 @@
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { getProjectDir, prompt } from "@reverse/utils";
+import { getProjectDir, prompt, spillUrl } from "@reverse/utils";
 import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import type { ToolSession } from "./index";
@@ -458,7 +458,8 @@ export class EvidenceTool implements AgentTool<typeof evidenceSchema, EvidenceDe
 						if (alloc?.path && alloc.id) {
 							await Bun.write(alloc.path, md);
 							const preview = md.slice(0, 1200);
-							const text = `Exported evidence artifact (${Buffer.byteLength(md)} bytes): artifact://${alloc.id}\n\nPreview:\n${preview}...\n(Read full artifact with 'read artifact://${alloc.id}')`;
+							const artifactUrl = spillUrl(alloc.id);
+							const text = `Exported evidence artifact (${Buffer.byteLength(md)} bytes): ${artifactUrl}\n\nPreview:\n${preview}...\n(Read full artifact with 'read ${artifactUrl}')`;
 							return {
 								content: [{ type: "text", text }],
 								details: { action: "export", artifactId: alloc.id, artifactPath: alloc.path },

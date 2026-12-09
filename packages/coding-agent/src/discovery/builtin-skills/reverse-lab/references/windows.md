@@ -55,11 +55,11 @@ Filter strings to identify endpoints, error messages, and format strings:
 read path: "target.exe:strings"
 ```
 
-### 4. `:xrefs:<symbol>` & `:decompile:<func>` — Focused Analysis
-Trace callers of sensitive APIs or decompile individual functions without polluting context:
+### 4. `:xrefs:<symbol>` & `:<func|0xaddr>` — Focused Analysis
+Trace callers of sensitive APIs or decompile individual functions without polluting context (or use `eval` `dsm.open("target.exe")` for stateful scripting/renaming):
 ```
 read path: "target.exe:xrefs:CryptDecrypt"
-read path: "target.exe:decompile:sub_140001050"
+read path: "target.exe:sub_140001050"
 ```
 
 ---
@@ -133,7 +133,7 @@ ghidra_inspect(action: "analyze", path: "target.exe", timeout: 120)
 ghidra_inspect(action: "decompile", path: "target.exe", symbol: "main", limit: 100)
 ghidra_inspect(action: "decompile", path: "target.exe", address: "0x140001050", mode: "fold")
 ```
-All invocations execute without arbitrary shell strings. When Ghidra is absent, the tool returns structured dependency status with catalog install commands and active fallbacks (`r2_inspect`, `ida`, `triage`).
+All invocations execute without arbitrary shell strings. When Ghidra is absent, the tool returns structured dependency status with catalog install commands and active fallbacks (`r2_inspect`, `eval` `dsm` / `read` selectors, `triage`).
 
 ---
 

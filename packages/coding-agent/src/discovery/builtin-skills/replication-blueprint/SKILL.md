@@ -58,7 +58,7 @@ Every in-scope business feature is documented across four structured layers in `
 
 ### B2. Feature Flow & State Machine Mapping (`feature_flow`, `persistence_effect`)
 - Build a cross-module feature graph via `feature_graph(action: "build_js" | "build_android")` and run bounded causal tracing via `feature_graph(action: "trace", seeds: [...])` to map UI/renderer triggers → IPC channels → HTTP/WS endpoints → routes → local persistence (`localStorage`/`indexedDB`/`fs`/SQLite/`SharedPreferences`) → native/JNI bindings, and inspect `unresolved[]` for dynamic call sites that require runtime confirmation.
-- Complement static graphs with targeted disassembly/decompilation (`dex_search`, `r2_inspect`, `ghidra_inspect`, `ida`) and dynamic execution (`frida`, `browser_reverse_session`, `app_experiment`, `sqlite_inspect`).
+- Complement static graphs with targeted disassembly/decompilation (`dex_search`, `r2_inspect`, `ghidra_inspect`, `eval` `dsm` / `read` selectors) and dynamic execution (`frida`, `browser_reverse_session`, `app_experiment`, `sqlite_inspect`).
 - Bind facts/conclusions to `feature_flow` and `persistence_effect` spec items across `happy_path`, `state_transition`, and `error_or_deny` (with `kind: "call_chain"` artifacts).
 
 ### B3. Interface & Protocol Capture (`interface_contract`)

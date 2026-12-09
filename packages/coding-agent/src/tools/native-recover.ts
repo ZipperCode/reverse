@@ -20,7 +20,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { ToolError } from "./tool-errors";
-import { prompt } from "@reverse/utils";
+import { prompt, spillUrl } from "@reverse/utils";
 import { filterEnv } from "../eval/py/runtime";
 import { resolveVmpTool } from "../extensibility/vmp-toolchain";
 import nativeRecoverDescription from "../prompts/tools/native-recover.md" with { type: "text" };
@@ -419,7 +419,7 @@ async function persistRecoverArtifact(
 ): Promise<{ artifactId?: string; filePath?: string; reference: string }> {
 	const artifactId = await saveArtifactText(session, "native_recover", content).catch(() => undefined);
 	if (artifactId) {
-		return { artifactId, reference: `artifact://${artifactId}` };
+		return { artifactId, reference: spillUrl(artifactId) };
 	}
 	const outputDir = path.join(session.cwd, "artifacts", "native_recover");
 	await fs.promises.mkdir(outputDir, { recursive: true });
@@ -622,7 +622,7 @@ export class NativeRecoverTool implements AgentTool<typeof nativeRecoverSchema, 
 				`- Incomplete Frontier: ${r.coverage.incomplete_frontier.length} untraversed branch targets`,
 				`- Unique Edges Visited: ${r.coverage.all_visited_edges.length}`,
 				exploreArtifactId
-					? `- Full Exploration Artifact: artifact://${exploreArtifactId}`
+					? `- Full Exploration Artifact: ${spillUrl(exploreArtifactId)}`
 					: exploreFilePath
 						? `- Saved: ${exploreFilePath}`
 						: null,
@@ -779,8 +779,8 @@ export class NativeRecoverTool implements AgentTool<typeof nativeRecoverSchema, 
 				r.coverage_guard.uncovered_sample
 					? `- Sample Uncovered Input: ${JSON.stringify(r.coverage_guard.uncovered_sample)}`
 					: null,
-				`- SMT-LIB2 Formula: ${smtArtifactId ? `artifact://${smtArtifactId}` : (smtFilePath ?? "generated")}`,
-				`- LLVM IR: ${r.llvm_status} ${llvmArtifactId ? `(artifact://${llvmArtifactId})` : (llvmFilePath ?? "")}`,
+				`- SMT-LIB2 Formula: ${smtArtifactId ? spillUrl(smtArtifactId) : (smtFilePath ?? "generated")}`,
+				`- LLVM IR: ${r.llvm_status} ${llvmArtifactId ? `(${spillUrl(llvmArtifactId)})` : (llvmFilePath ?? "")}`,
 			].filter(Boolean) as string[];
 
 			return { content: [{ type: "text", text: lines.join("\n") }], details };
@@ -869,7 +869,7 @@ export class NativeRecoverTool implements AgentTool<typeof nativeRecoverSchema, 
 				`- Proof Classification: ${r.proof_label}`,
 				`- Assurance Recommendation: ${r.assurance_level_recommendation}`,
 				verifyArtifactId
-					? `- Full Report Artifact: artifact://${verifyArtifactId}`
+					? `- Full Report Artifact: ${spillUrl(verifyArtifactId)}`
 					: verifyFilePath
 						? `- Saved: ${verifyFilePath}`
 						: null,

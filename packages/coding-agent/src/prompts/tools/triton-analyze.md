@@ -27,7 +27,7 @@ Capabilities:
   - Computes path constraints along the replayed trace path.
   - Simplifies AST expressions and synthesizes deobfuscated formulas (`synthesize: true`).
   - Lifts deobfuscated expressions to LLVM IR (`lift_llvm: true`) when the LLVM feature is available in Triton, or returns a clean explicit feature-unavailable status without fake fallbacks.
-  - Context bounding and artifact retention: long symbolic AST expressions and complete LLVM IR modules are persisted to session artifacts (`artifact://<id>`) or local artifact fallback files, keeping model context concise.
+  - Context bounding and artifact retention: long symbolic AST expressions and complete LLVM IR modules are persisted to session artifacts (`local://<id>.log`) or local artifact fallback files, keeping model context concise.
   - Explicit execution notice: offline trace replay models only the executed trace path, never claiming full-function equivalence across unexecuted branches.
   - Gated outside plan mode with write approval tier (executes emulation and writes persistent artifacts).
 

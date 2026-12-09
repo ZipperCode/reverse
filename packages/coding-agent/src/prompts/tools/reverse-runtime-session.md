@@ -19,7 +19,7 @@ Actions:
   - Resets stale timer and marks session state active or idle.
   - Accepts optional caller status updates, error notes, or observation summaries.
 - `restore`: Formulate a deterministic restore and recovery plan.
-  - Generates exact tool invocation parameters and recovery instructions for the respective runtime tool (`frida_session`, `browser_reverse_session`, `browser`, `debug`, `ida`, `ghidra_inspect`).
+  - Generates exact tool invocation parameters and recovery instructions for the respective runtime tool (`frida_session`, `browser_reverse_session`, `browser`, `debug`, `eval` `dsm`, `ghidra_inspect`).
   - Honors explicit recovery hints (`recovery_hints.restore_tool` and `recovery_hints.restore_params`), preserving correct Browser reverse session `tab_name`.
   - Does NOT launch arbitrary processes automatically: returns structured recovery parameters and pre-conditions for controlled execution.
 - `events`: Read-only query of bounded session telemetry events stored in registry metadata.

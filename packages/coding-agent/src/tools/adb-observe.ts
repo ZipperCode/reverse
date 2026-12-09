@@ -1,6 +1,6 @@
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { prompt } from "@reverse/utils";
+import { prompt, spillUrl } from "@reverse/utils";
 import adbObserveDescription from "../prompts/tools/adb-observe.md" with { type: "text" };
 import {
 	checkToolRequirements,
@@ -1039,7 +1039,7 @@ export class AdbObserveTool implements AgentTool<typeof adbObserveSchema, AdbObs
 					type: "text",
 					text: [
 						`adb_observe screencap: ${serial} (${run.stdout.byteLength} bytes, image/png)`,
-						`Saved artifact: artifact://${allocation.id}`,
+						`Saved artifact: ${spillUrl(allocation.id)}`,
 						`Path: ${allocation.path}`,
 					].join("\n"),
 				},

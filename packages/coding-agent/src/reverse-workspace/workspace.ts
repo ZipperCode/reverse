@@ -162,7 +162,7 @@ export async function exportWorkflowToWorkspace(options: ExportToWorkspaceOption
 			if (seenArtifactIds.has(ref)) continue;
 			seenArtifactIds.add(ref);
 
-			if (ref.startsWith("artifact://") || ref.startsWith("art-")) {
+			if (ref.startsWith("artifact://") || ref.startsWith("local://") || ref.startsWith("art-")) {
 				artifactRefs.push({
 					id: ref,
 					kind: "reference",

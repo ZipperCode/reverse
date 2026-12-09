@@ -203,8 +203,8 @@ export function generateRestorePlan(record: RuntimeSessionRecord): RestorePlan {
 		}
 
 		case "ida": {
-			const restoreTool = customHints?.restore_tool || "ida";
-			const restoreAction = customHints?.restore_action || "open";
+			const restoreTool = customHints?.restore_tool || "eval";
+			const restoreAction = customHints?.restore_action || "dsm.open";
 			const restoreParams: Record<string, unknown> = {
 				...customHints?.restore_params,
 			};
@@ -219,7 +219,7 @@ export function generateRestorePlan(record: RuntimeSessionRecord): RestorePlan {
 				? customHints.instructions
 				: [
 						`1. Verify target database (.i64/.idb) or binary exists on disk at '${dbPath || "(unspecified)"}'.`,
-						`2. Invoke ${restoreTool}(action: 'list') to check active databases, or ${restoreTool}(action: '${restoreAction}', db: '...') to re-attach.`,
+						`2. Use ${restoreTool} (${restoreAction}) via \`await dsm.list()\` to check open databases, or \`await dsm.open(${JSON.stringify(dbPath || "...")})\` (or \`read\` \`${dbPath || "..."}:overview\`) to re-attach.`,
 						"3. Send a heartbeat to reverse_runtime_session(action: 'heartbeat', session_id: '" +
 							record.id +
 							"') to mark session active.",
@@ -235,12 +235,12 @@ export function generateRestorePlan(record: RuntimeSessionRecord): RestorePlan {
 				restore_params: restoreParams,
 				instructions,
 				prerequisites: customHints?.prerequisites ?? [
-					"IDA Pro host daemon available",
+					"IDA Pro with idalib available (disassembler.backend = auto/ida)",
 					"Target database file intact on disk",
 				],
 				reasoning: customHints?.restore_tool
 					? "Restores IDA Pro session using explicit recovery hints."
-					: "Re-attaches to IDA Pro database session using preserved database locator.",
+					: "Re-attaches to IDA Pro database session via eval dsm / read selectors using preserved database locator.",
 			};
 		}
 

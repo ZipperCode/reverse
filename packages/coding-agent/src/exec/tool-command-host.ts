@@ -69,12 +69,14 @@ export function toolCommandNames(session: ToolSession): string[] {
 /** Single-tool state that runs a special command through the shared validation and dispatch path. */
 function specialCommandState(state: ToolCommandState, special: Tool): ToolCommandState {
 	const decorate = state.decorateExecution;
+	const checkPrerequisite = state.checkPrerequisite;
 	return {
 		tools: new Map([[special.name, special]]),
 		mountedNames: new Set([special.name]),
 		builtInNames: state.builtInNames,
 		isActive: () => false,
 		...(decorate ? { decorateExecution: (tool: Tool) => decorate.call(state, tool) } : {}),
+		...(checkPrerequisite ? { checkPrerequisite: checkPrerequisite.bind(state) } : {}),
 	};
 }
 

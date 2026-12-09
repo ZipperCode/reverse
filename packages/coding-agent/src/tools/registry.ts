@@ -42,6 +42,7 @@ import type { CustomMessage } from "../session/messages";
 import type { UsageStatistics } from "../session/session-entries";
 import type { SessionManager } from "../session/session-manager";
 import type { ToolChoiceQueue } from "../session/tool-choice-queue";
+import { getSessionPrerequisiteConstraintGate } from "../session/prerequisite-constraints";
 import { TaskTool } from "../task";
 import type { PerCallModelAdvertisement } from "../task/model-approval";
 import type { AgentOutputManager } from "../task/output-manager";
@@ -1006,6 +1007,8 @@ export function createToolCommandState(
 		// Card rendering reads the same predicate as execution: mounted commands
 		// plus active top-level tools.
 		resolve: name => resolveToolCommand(state, name),
+		checkPrerequisite: (toolName, args, toolCallId) =>
+			getSessionPrerequisiteConstraintGate(session).check({ toolName, args, toolCallId }),
 	};
 	return state;
 }

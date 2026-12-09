@@ -454,7 +454,7 @@ describe("export action", () => {
 			const artifactRes = await tool.execute("c5", { action: "export", to_artifact: true });
 			const artifactText = textOf(artifactRes);
 			expect(artifactText).toContain("Exported evidence artifact");
-			expect(artifactText).toContain("artifact://");
+			expect(artifactText).toContain(`local://${artifactRes.details?.artifactId}.log`);
 			expect(artifactRes.details?.artifactId).toBeDefined();
 		} finally {
 			await removeWithRetries(projectDir);

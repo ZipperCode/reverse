@@ -7,7 +7,7 @@ import type { ChildProcess } from "@reverse/utils";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { ToolError } from "./tool-errors";
-import { ptree } from "@reverse/utils";
+import { ptree, spillUrl } from "@reverse/utils";
 import {
 	assertRealPathWithin,
 	deterministicJsonStringify,
@@ -616,7 +616,7 @@ export class AlgorithmVerifyTool implements AgentTool<typeof algorithmVerifySche
 			content: [
 				{
 					type: "text",
-					text: `Finite-vector verification: ${counts.matched}/${details.cases.length} matched; ${counts.mismatch} mismatched; ${counts.incomplete} incomplete.\n${matchKinds}.\nExploration: ${details.splits.exploration.matched}/${details.splits.exploration.total}; holdout: ${details.splits.holdout.matched}/${details.splits.holdout.total}.\nFormal equivalence: not certified. Independent reproduction: not certified.${details.report_path ? `\nReport: ${details.report_path}` : details.artifact_id ? `\nReport: artifact://${details.artifact_id}` : ""}\n${details.cases
+					text: `Finite-vector verification: ${counts.matched}/${details.cases.length} matched; ${counts.mismatch} mismatched; ${counts.incomplete} incomplete.\n${matchKinds}.\nExploration: ${details.splits.exploration.matched}/${details.splits.exploration.total}; holdout: ${details.splits.holdout.matched}/${details.splits.holdout.total}.\nFormal equivalence: not certified. Independent reproduction: not certified.${details.report_path ? `\nReport: ${details.report_path}` : details.artifact_id ? `\nReport: ${spillUrl(details.artifact_id)}` : ""}\n${details.cases
 						.filter(c => c.status !== "matched")
 						.slice(0, 10)
 						.map(

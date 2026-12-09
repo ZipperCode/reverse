@@ -89,9 +89,9 @@ When an optional tool is absent, consult this catalog for platform-appropriate p
   - macOS: `brew install radare2`
   - Linux: `apt install radare2`
   - Windows: `choco install radare2`
-- **`ida`** (IDA Pro with `idalib`):
-  - Commercial engine; install IDA Pro, then configure `ida.installDir` in settings or set `IDADIR` environment variable.
-  - Automatically verified via reverse's native `locateIdaInstall`. When absent, fallback directly to `radare2`.
+- **`ida`** (IDA Pro with `idalib`, via `eval` `dsm` / `read` selectors):
+  - Commercial engine; install IDA Pro, then configure `ida.installDir` in settings or set `IDADIR` environment variable (and `disassembler.backend` = `auto` or `ida`).
+  - Automatically verified via reverse's native `locateIdaInstall`. When absent, fallback directly to `radare2` or Ghidra (`disassembler.backend = "ghidra"`).
 ### 3. Web & WASM Toolchain
 - **Native built-ins**: `ast_grep`, `wasm_inspect`, `javascript_application`, `sourcemap_inspect`, and `js_hook_preset` require no installation.
   - Use `sourcemap_inspect` for zero-prep inspection of `.map` files or inline `sourceMappingURL`, VLQ coordinate lookup, and recovering original source trees.

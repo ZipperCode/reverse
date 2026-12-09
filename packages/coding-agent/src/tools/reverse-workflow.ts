@@ -4,7 +4,7 @@ import * as path from "node:path";
 import { createHash } from "node:crypto";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { prompt, getProjectDir } from "@reverse/utils";
+import { getProjectDir, prompt, spillUrl } from "@reverse/utils";
 import { ToolError } from "./tool-errors";
 import { throwIfAborted } from "./tool-errors";
 import { resolveReadPath } from "./path-utils";
@@ -1647,7 +1647,8 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 						if (alloc?.path && alloc.id) {
 							await fs.writeFile(alloc.path, content, "utf8");
 							const preview = content.slice(0, 1200);
-							const text = `Exported workflow artifact (${Buffer.byteLength(content)} bytes): artifact://${alloc.id}\n\nPreview:\n${preview}...\n\n(Read full report with 'read artifact://${alloc.id}')`;
+							const artifactUrl = spillUrl(alloc.id);
+							const text = `Exported workflow artifact (${Buffer.byteLength(content)} bytes): ${artifactUrl}\n\nPreview:\n${preview}...\n\n(Read full report with 'read ${artifactUrl}')`;
 							return {
 								content: [{ type: "text", text }],
 								details: {

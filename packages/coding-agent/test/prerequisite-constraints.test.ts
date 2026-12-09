@@ -1,4 +1,5 @@
 import { describe, expect, it } from "bun:test";
+import { type } from "@reverse/reversetype";
 import * as child_process from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -17,6 +18,9 @@ import {
 import type { SessionEntry } from "../src/session/session-entries";
 import type { Tool, ToolSession } from "../src/tools";
 import { ElfInspectTool, type ElfQueryDetails } from "../src/tools/elf-inspect";
+import { callSessionTool } from "../src/eval/js/tool-bridge";
+import { createToolCommandState } from "../src/tools/registry";
+import { dispatchToolCommand } from "../src/tools/tool-commands";
 
 /** Verbatim directive from the issue #17 handoff document (`handoff-2026-10-25T19-20-10-860Z.md:34`). */
 const HISTORICAL_DIRECTIVE = "- Do not repeat `elf_inspect` on libc without installing its missing LIEF prerequisite.";
@@ -841,6 +845,79 @@ describe("Explicit handoff prerequisite constraints (#17)", () => {
 			});
 			expect(third?.readinessFingerprint).not.toBe(firstFingerprint);
 			expect(third).toMatchObject({ attemptCount: 1, sourceToolCallId: "real-probe-call-3" });
+		} finally {
+			await fs.rm(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	it("enforces prerequisite constraints across bash tool commands and eval tool bridge while allowing recovery actions", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "prereq-constraint-bridges-"));
+		try {
+			const document = documentWithDirectiveAtLine(HISTORICAL_DIRECTIVE, 34);
+			const artifactsDir = path.join(tempDir, "session-artifacts");
+			const handoffFile = await writeHandoffDocument(artifactsDir, { document });
+			const branch: SessionEntry[] = [
+				handoffCompactionEntry({
+					id: "entry-bridges",
+					summary: document,
+					details: { [HANDOFF_DOCUMENT_DETAILS_KEY]: handoffFile },
+				}),
+			];
+			const session = createHarnessSession(tempDir, branch);
+			session.getArtifactsDir = () => artifactsDir;
+			getSessionPrerequisiteConstraintGate(session, {
+				probeDependency: async () => ({ status: "missing", detail: "lief missing" }),
+			});
+
+			let executedCount = 0;
+			const elfTool: Tool = {
+				name: "elf_inspect",
+				label: "elf_inspect",
+				description: "elf_inspect test stub",
+				parameters: type({ action: "string", "path?": "string" }),
+				async execute(_id, args) {
+					executedCount += 1;
+					return { content: [{ type: "text", text: `ok:${String((args as { action?: unknown }).action)}` }] };
+				},
+			};
+			session.toolRegistry!.set("elf_inspect", elfTool);
+			const commandState = createToolCommandState(
+				session,
+				session.toolRegistry!,
+				new Set(["elf_inspect"]),
+				new Set(["elf_inspect"]),
+			);
+
+			const cmdBlocked = await dispatchToolCommand(
+				commandState,
+				"elf_inspect",
+				{ action: "query", path: "libc.so" },
+				"cmd-blocked-1",
+			);
+			expect(cmdBlocked.result.isError).toBe(true);
+			expect(cmdBlocked.dispatch.exitCode).toBe(1);
+			expect(cmdBlocked.result.details).toMatchObject({
+				unexecuted: true,
+				executed: false,
+				prerequisiteConstraint: {
+					status: "blocked_prerequisite_constraint",
+					missingDependency: "lief",
+					sourceFile: handoffFile,
+					sourceLine: 34,
+				},
+			});
+			expect(executedCount).toBe(0);
+
+			await expect(
+				callSessionTool("elf_inspect", { action: "query", path: "libc.so" }, { session }),
+			).rejects.toThrow("blocked by an explicit handoff constraint");
+			expect(executedCount).toBe(0);
+
+			const cmdStatus = await dispatchToolCommand(commandState, "elf_inspect", { action: "status" }, "cmd-status-1");
+			expect(cmdStatus.result.isError).toBeFalsy();
+			expect(cmdStatus.dispatch.exitCode).toBe(0);
+			expect(await callSessionTool("elf_inspect", { action: "status" }, { session })).toBe("ok:status");
+			expect(executedCount).toBe(2);
 		} finally {
 			await fs.rm(tempDir, { recursive: true, force: true });
 		}

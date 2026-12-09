@@ -1647,7 +1647,7 @@ describe("reverse_workflow path validation and safety", () => {
 			expect(exportRes.details.artifactId).toBeDefined();
 			expect(exportRes.details.artifactPath).toBeDefined();
 			const text = textOf(exportRes);
-			expect(text).toContain(`artifact://${exportRes.details.artifactId}`);
+			expect(text).toContain(`local://${exportRes.details.artifactId}.log`);
 		} finally {
 			await removeWithRetries(tempDir);
 		}

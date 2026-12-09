@@ -1005,4 +1005,58 @@ describe("session output and compaction metrics (#20)", () => {
 		expect(corruptComparison.axes.singleArtifactCap.status).toBe("pass");
 		expect(corruptComparison.passed).toBe(false);
 	});
+
+	it("counts local://<id>.log spill reads after compaction alongside legacy artifact:// reads", async () => {
+		const root = await fs.mkdtemp(path.join(os.tmpdir(), "output-metrics-local-spill-"));
+		try {
+			const sessionFile = path.join(root, "session.jsonl");
+			const entries = [
+				{ type: "session", version: 3, id: "s-local", timestamp: "2026-12-01T00:00:00.000Z", cwd: "/" },
+				{
+					type: "compaction",
+					id: "c1",
+					parentId: null,
+					timestamp: "2026-12-01T00:10:00.000Z",
+					method: "handoff",
+					firstKeptEntryId: "c1",
+					tokensBefore: 100_000,
+					tokensAfter: 30_000,
+					summary: "## Goal\nInspect spill\n",
+				},
+				{
+					type: "custom",
+					id: "start-local-read",
+					parentId: "c1",
+					timestamp: "2026-12-01T00:11:00.000Z",
+					customType: "tool_execution_start",
+					data: {
+						toolCallId: "call-local-read",
+						toolName: "read",
+						args: { path: "local://7.log:1-20" },
+						startedAt: "2026-12-01T00:11:00.000Z",
+					},
+				},
+				{
+					type: "message",
+					id: "msg-local-read",
+					parentId: "start-local-read",
+					timestamp: "2026-12-01T00:11:01.000Z",
+					message: {
+						role: "toolResult",
+						toolCallId: "call-local-read",
+						toolName: "read",
+						isError: false,
+						content: [{ type: "text", text: "line 1..20" }],
+						timestamp: 1796083861000,
+					},
+				},
+			];
+			await fs.writeFile(sessionFile, `${entries.map(entry => JSON.stringify(entry)).join("\n")}\n`, "utf8");
+			const metrics = await computeSessionOutputMetrics(sessionFile);
+			expect(metrics.reconstructionIndicators.postCompactionReadCount).toBe(1);
+			expect(metrics.reconstructionIndicators.postCompactionArtifactReadCount).toBe(1);
+		} finally {
+			await fs.rm(root, { recursive: true, force: true });
+		}
+	});
 });

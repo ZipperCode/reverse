@@ -485,7 +485,7 @@ describe("windows_observe export action and byte capping", () => {
 		expect(artifactContent).toContain("[redacted]");
 		const exportedArray = JSON.parse(artifactContent) as Array<{ api: string }>;
 		expect(exportedArray).toHaveLength(4);
-		expect(text).toContain("Saved artifact: artifact://");
+		expect(text).toContain(`Saved artifact: local://${details.artifactId}.log`);
 	});
 
 	it("exports to an NDJSON artifact", async () => {

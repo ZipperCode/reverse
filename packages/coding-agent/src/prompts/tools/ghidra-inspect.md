@@ -26,7 +26,7 @@ Parameters:
 - `is_static_map`: Optional mapping from Java method signature to boolean confirming static DEX declaration (`ACC_STATIC`).
 
 Dependency gating:
-- When Ghidra (`analyzeHeadless`) is not installed, returns `status: "missing_dependency"` with setup instructions (`reverse setup reverse ghidra`), catalog hints, and suggested fallbacks (`r2_inspect`, `ida`, `triage`).
+- When Ghidra (`analyzeHeadless`) is not installed, returns `status: "missing_dependency"` with setup instructions (`reverse setup reverse ghidra`), catalog hints, and suggested fallbacks (`r2_inspect`, `eval` `dsm` / `read` selectors, `triage`).
 - This tool never fakes decompilation or simulates results when the engine is missing.
 - Arguments are passed as discrete array elements directly to the process runner; shell interpolation is never used.
 

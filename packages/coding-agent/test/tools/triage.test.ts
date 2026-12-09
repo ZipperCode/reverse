@@ -786,7 +786,7 @@ describe("triage strings extraction and output boundaries", () => {
 			expect(details.stringsTruncated).toBe(true);
 
 			const text = textOf(res);
-			expect(text).toContain(`[raw strings: artifact://${details.artifactId}]`);
+			expect(text).toContain(`[raw strings: local://${details.artifactId}.log]`);
 		} finally {
 			await removeWithRetries(tempDir);
 		}

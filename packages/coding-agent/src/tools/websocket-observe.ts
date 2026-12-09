@@ -1,6 +1,6 @@
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { prompt } from "@reverse/utils";
+import { prompt, spillUrl } from "@reverse/utils";
 import * as fs from "node:fs/promises";
 import websocketObserveDescription from "../prompts/tools/websocket-observe.md" with { type: "text" };
 import { resolveReadPath, specialFileKind } from "./path-utils";
@@ -1436,7 +1436,7 @@ export class WebSocketObserveTool implements AgentTool<typeof websocketObserveSc
 		const omitted = page.length - rendered.framesWritten;
 		const text = [
 			`websocket_observe export: wrote ${rendered.framesWritten} of ${page.length} matched frames (${bytesWritten} bytes, ${options.exportFormat})`,
-			`Saved artifact: artifact://${allocation.id}`,
+			`Saved artifact: ${spillUrl(allocation.id)}`,
 			`Path: ${allocation.path}`,
 			...(omitted > 0 ? [`Truncated: ${omitted} frames omitted at the ${options.maxBytes}-byte cap`] : []),
 			...(rendered.payloadsTruncated > 0 ? [`Payloads truncated: ${rendered.payloadsTruncated}`] : []),

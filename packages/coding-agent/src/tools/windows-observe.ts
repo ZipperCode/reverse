@@ -1,6 +1,6 @@
 import { type } from "@reverse/reversetype";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
-import { prompt } from "@reverse/utils";
+import { prompt, spillUrl } from "@reverse/utils";
 import * as fs from "node:fs/promises";
 import windowsObserveDescription from "../prompts/tools/windows-observe.md" with { type: "text" };
 import { resolveReadPath, specialFileKind } from "./path-utils";
@@ -1405,7 +1405,7 @@ export class WindowsObserveTool implements AgentTool<typeof windowsObserveSchema
 		const bytesWritten = Buffer.byteLength(rendered.text, "utf8");
 		const text = [
 			`windows_observe export: wrote ${rendered.eventsWritten} of ${page.length} matched events (${bytesWritten} bytes, ${options.exportFormat})`,
-			`Saved artifact: artifact://${allocation.id}`,
+			`Saved artifact: ${spillUrl(allocation.id)}`,
 			`Path: ${allocation.path}`,
 			...(rendered.omitted > 0
 				? [`Truncated: ${rendered.omitted} events omitted at ${options.maxBytes}-byte cap`]

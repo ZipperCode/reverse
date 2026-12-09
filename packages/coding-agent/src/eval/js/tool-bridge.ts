@@ -10,6 +10,7 @@ import { INTENT_FIELD } from "@reverse/wire";
 import type { ToolSession } from "../../tools";
 import { committedTodoPhases } from "../../tools/todo";
 import { isReplyWrite, toolResultReplies } from "../../session/transcript/reply-write";
+import { getSessionPrerequisiteConstraintGate } from "../../session/prerequisite-constraints";
 import { parseMCPProgress } from "../../tools/mcp-progress";
 import { ToolError } from "../../tools/tool-errors";
 import { schemaDeclaresIntentField } from "../../utils/tool-schema";
@@ -336,6 +337,15 @@ async function runSessionTool(
 			error: error instanceof Error ? error.message : String(error),
 		});
 		throw error;
+	}
+	const prerequisiteBlock = await getSessionPrerequisiteConstraintGate(options.session).check({
+		toolName: name,
+		args: isRecord(validatedArgs) ? validatedArgs : undefined,
+		toolCallId,
+	});
+	if (prerequisiteBlock) {
+		options.emitStatus?.({ op: name, error: prerequisiteBlock.reason });
+		throw new ToolError(prerequisiteBlock.reason);
 	}
 	// The transcript draws a direct `write out://` from its args; a bridged one only reaches the user through `onReply`.
 	const reply =

@@ -20,7 +20,7 @@ import * as path from "node:path";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
 import { ToolError } from "./tool-errors";
-import { prompt } from "@reverse/utils";
+import { prompt, spillUrl } from "@reverse/utils";
 import { filterEnv } from "../eval/py/runtime";
 import { resolveVmpTool } from "../extensibility/vmp-toolchain";
 import tritonAnalyzeDescription from "../prompts/tools/triton-analyze.md" with { type: "text" };
@@ -369,7 +369,7 @@ async function persistTritonOutput(
 	if (artifactId) {
 		return {
 			artifactId,
-			reference: `artifact://${artifactId}`,
+			reference: spillUrl(artifactId),
 		};
 	}
 

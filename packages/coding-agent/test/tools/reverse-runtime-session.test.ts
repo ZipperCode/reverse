@@ -497,8 +497,8 @@ describe("reverse_runtime_session lifecycle across kinds", () => {
 				session_id: sessionId,
 			});
 
-			expect(restoreRes.details.restore_plan?.restore_tool).toBe("ida");
-			expect(restoreRes.details.restore_plan?.restore_action).toBe("open");
+			expect(restoreRes.details.restore_plan?.restore_tool).toBe("eval");
+			expect(restoreRes.details.restore_plan?.restore_action).toBe("dsm.open");
 			expect(restoreRes.details.restore_plan?.restore_params.db).toBe(idbPath);
 		} finally {
 			await removeWithRetries(tempDir);

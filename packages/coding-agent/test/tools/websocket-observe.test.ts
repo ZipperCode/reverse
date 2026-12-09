@@ -335,7 +335,7 @@ describe("websocket_observe export", () => {
 		expect(written).not.toContain("SECRET");
 		expect(frames[0]?.payload).toContain("[redacted]");
 		expect(frames[0]?.direction).toBe("out");
-		expect(text).toContain("Saved artifact: artifact://");
+		expect(text).toContain(`Saved artifact: local://${details.artifactId}.log`);
 	});
 
 	it("writes NDJSON and honors the artifact byte cap", async () => {

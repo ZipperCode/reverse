@@ -3,7 +3,7 @@ import { createReadStream, type Stats } from "node:fs";
 import { stat } from "node:fs/promises";
 import type { AgentTool, AgentToolResult, ToolTier } from "@reverse/agent";
 import { type } from "@reverse/reversetype";
-import { prompt } from "@reverse/utils";
+import { prompt, spillUrl } from "@reverse/utils";
 import { ToolError } from "./tool-errors";
 import type { ToolSession } from "./index";
 import { resolveReadPath } from "./path-utils";
@@ -1092,7 +1092,7 @@ function renderTriageReport(details: TriageDetails, requestedPath: string, limit
 				`… ${total - details.strings.length} more strings; raise limit (up to ${MAX_LIST_LIMIT}) or scan with specific min_length.`,
 			);
 			if (details.artifactId) {
-				lines.push(`[raw strings: artifact://${details.artifactId}]`);
+				lines.push(`[raw strings: ${spillUrl(details.artifactId)}]`);
 			}
 		}
 	}
