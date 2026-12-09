@@ -14,6 +14,7 @@ import {
 } from "@reverse/coding-agent/extensibility/skills";
 import { parseInternalUrl } from "@reverse/coding-agent/internal-urls/parse";
 import { SkillProtocolHandler } from "@reverse/coding-agent/internal-urls/skill-protocol";
+import { shellMounts } from "@reverse/coding-agent/exec/shell-process";
 import { buildSystemPrompt } from "@reverse/coding-agent/system-prompt";
 import { __resetDirsFromEnvForTests, removeWithRetries, setAgentDir, TempDir } from "@reverse/utils";
 import { restoreEnvValue } from "./helpers/settings-test-state";
@@ -613,5 +614,24 @@ describe("parseSkillInvocation", () => {
 			const accepted = provider.applyCompletion(lines, 0, before.length, item, suggestions?.prefix ?? "");
 			expect(parseSkillInvocation(accepted.lines[0]!)?.name).toBe(item.value.slice("skill:".length));
 		}
+	});
+});
+
+describe("shellMounts builtin skill materialization", () => {
+	it("materializes Bun-virtual builtin skill paths onto a real host directory for bash urlmap", async () => {
+		const virtualSkill: Skill = {
+			name: "native-binary-reverse",
+			description: "Native binary reverse skill",
+			filePath: "B:\\~BUN\\root\\SKILL-test.md",
+			baseDir: "B:\\~BUN\\root",
+			source: "builtin-skills",
+		};
+		const script = await shellMounts({ skills: [virtualSkill] }, "read");
+		expect(script).toContain("urlmap -r 'skill://native-binary-reverse'");
+		expect(script).not.toContain("~BUN");
+		const match = /urlmap -r -e 'skill:\/\/native-binary-reverse' '([^']+)'/.exec(script);
+		expect(match?.[1]).toBeDefined();
+		const content = await fs.readFile(match![1]!, "utf8");
+		expect(content).toContain("name: native-binary-reverse");
 	});
 });

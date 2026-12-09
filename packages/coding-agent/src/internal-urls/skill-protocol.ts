@@ -14,7 +14,7 @@ import * as fs from "node:fs/promises";
 import * as path from "node:path";
 import { isEnoent, logger, withTimeout } from "@reverse/utils";
 import { resolveContainedPath } from "../discovery/contained-path";
-import { resolveBuiltinSkillTarget } from "../discovery/builtin-skills";
+import { isBunVirtualPath, materializeBuiltinSkillDir, resolveBuiltinSkillTarget } from "../discovery/builtin-skills";
 import { substitutePluginRoot } from "../discovery/substitute-plugin-root";
 import { checkToolRequirements, missingRequirementNotice } from "../extensibility/skill-requirements";
 import {
@@ -68,6 +68,7 @@ const UNKNOWN_SKILL_MCP_WAIT_MS = 5_000;
 interface SkillTarget {
 	skill: Skill;
 	path: string;
+	filePath: string;
 }
 
 /** The loaded skill a skill:// URL names, and the URL path inside that skill. */
@@ -120,9 +121,26 @@ async function skillTargetPath(
 	const relativeUrlPath = urlPath ? decodeURIComponent(urlPath).replace(/^\/+/, "") : "";
 	const instruction = !directory && (!urlPath || urlPath === "/" || relativeUrlPath === "SKILL.md");
 	const logical = resolveBuiltinSkillTarget(skill, instruction ? "SKILL.md" : relativeUrlPath);
+	const materialized =
+		isBunVirtualPath(skill.filePath) || (logical !== undefined && isBunVirtualPath(logical))
+			? await materializeBuiltinSkillDir(skill)
+			: undefined;
+	const effectiveBaseDir = materialized?.baseDir ?? skill.baseDir;
+	const effectiveFilePath = materialized?.filePath ?? skill.filePath;
 	let resolvedPath: string;
 	if (directory && (!urlPath || urlPath === "/")) {
-		resolvedPath = path.resolve(skill.baseDir);
+		resolvedPath = path.resolve(effectiveBaseDir);
+	} else if (materialized) {
+		if (instruction) {
+			resolvedPath = path.resolve(materialized.filePath);
+		} else {
+			validateRelativePath(relativeUrlPath, "skill");
+			resolvedPath = path.resolve(materialized.baseDir, relativeUrlPath);
+			const resolvedBaseDir = path.resolve(materialized.baseDir);
+			if (!resolvedPath.startsWith(resolvedBaseDir + path.sep) && resolvedPath !== resolvedBaseDir) {
+				throw new Error("Path traversal is not allowed");
+			}
+		}
 	} else if (logical) {
 		resolvedPath = path.resolve(logical);
 	} else if (instruction) {
@@ -138,17 +156,17 @@ async function skillTargetPath(
 	// Agent Plugin skills (§4.1): every target, including the bare instruction
 	// file and base directory, must canonically resolve within the plugin root.
 	// Symlinks may target other files inside the same package.
-	if (!skill.containRoot && !contain) return { skill, path: resolvedPath };
-	const containRoot = skill.containRoot ?? (await fs.realpath(skill.baseDir));
+	if (!skill.containRoot && !contain) return { skill, path: resolvedPath, filePath: effectiveFilePath };
+	const containRoot = skill.containRoot ?? (await fs.realpath(effectiveBaseDir));
 	// Local skill roots may themselves be links. Rebase their lexical children
 	// onto the real root before the shared helper checks descendant links.
 	const containmentPath = skill.containRoot
 		? resolvedPath
-		: path.resolve(containRoot, path.relative(path.resolve(skill.baseDir), resolvedPath));
+		: path.resolve(containRoot, path.relative(path.resolve(effectiveBaseDir), resolvedPath));
 	const escape = `skill:// path resolves outside the ${skill.containRoot ? "plugin" : "skill"} root: ${url.href}`;
 	const contained = await resolveContainedPath(containRoot, containmentPath);
 	if (contained.status === "outside") throw new UrlContainmentError(escape);
-	if (contained.status === "ok") return { skill, path: contained.realPath };
+	if (contained.status === "ok") return { skill, path: contained.realPath, filePath: effectiveFilePath };
 	if (create) {
 		try {
 			await ensureCreatableWithinRoot(containmentPath, containRoot, "skill", url.href);
@@ -157,7 +175,7 @@ async function skillTargetPath(
 			throw error instanceof UrlContainmentError ? new UrlContainmentError(escape) : error;
 		}
 	}
-	return { skill, path: resolvedPath };
+	return { skill, path: resolvedPath, filePath: effectiveFilePath };
 }
 
 async function statIfExists(filePath: string): Promise<fsTypes.Stats | null> {
@@ -210,7 +228,7 @@ async function isStaleTarget(
 	stats: fsTypes.Stats | null,
 	host: SkillRediscoveryHost,
 ): Promise<boolean> {
-	if (!stats && !(await statIfExists(target.skill.filePath))) return true;
+	if (!stats && !(await statIfExists(target.filePath))) return true;
 	return isSkillSuperseded(target.skill, host);
 }
 

@@ -15,8 +15,10 @@
  *
  * @see ../extensibility/skills.ts
  */
+import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
-import { parseFrontmatter } from "@reverse/utils";
+import { parseFrontmatter, VERSION } from "@reverse/utils";
 import { registerProvider } from "../capability";
 import { readFile } from "../capability/fs";
 import { type Skill, skillCapability } from "../capability/skill";
@@ -171,6 +173,54 @@ export function resolveBuiltinSkillTarget(
 	const normalized = subpath.replace(/\\/g, "/").replace(/^\/+/, "");
 	const key = normalized === "" ? "SKILL.md" : normalized;
 	return Object.hasOwn(files, key) ? files[key] : undefined;
+}
+
+export function isBunVirtualPath(filePath: string): boolean {
+	return filePath.startsWith("/$bunfs/") || /^[A-Za-z]:[\\/]~BUN[\\/]/i.test(filePath);
+}
+
+const materializedBuiltinSkillDirs = new Map<string, Promise<{ baseDir: string; filePath: string }>>();
+
+/**
+ * Materializes an embedded builtin skill (whose `{ type: "file" }` path lives inside
+ * Bun's virtual filesystem in compiled binaries) onto a real host directory so external
+ * processes and the embedded bash `urlmap` can read `SKILL.md` and `references/*`.
+ */
+export async function materializeBuiltinSkillDir(skill: {
+	name: string;
+	filePath: string;
+	source?: string;
+	_source?: { provider?: string };
+}): Promise<{ baseDir: string; filePath: string } | undefined> {
+	if (!isBunVirtualPath(skill.filePath)) return undefined;
+	const canonical = canonicalBuiltinSkillName(skill);
+	const files = canonical ? BUILTIN_SKILL_LOGICAL_FILES[canonical] : undefined;
+	const cacheKey = canonical ?? skill.name;
+	const existing = materializedBuiltinSkillDirs.get(cacheKey);
+	if (existing) return existing;
+
+	const promise = (async () => {
+		const safeDirName = cacheKey.replace(/[^A-Za-z0-9._-]+/g, "_");
+		const targetDir = path.join(os.tmpdir(), "reverse-builtin-skills", VERSION, safeDirName);
+		const entries = files ? Object.entries(files) : [["SKILL.md", skill.filePath] as const];
+		for (const [relPath, srcPath] of entries) {
+			const destPath = path.join(targetDir, relPath);
+			const bytes = await Bun.file(srcPath).bytes();
+			const existing = fs.existsSync(destPath) ? await fs.promises.readFile(destPath).catch(() => null) : null;
+			if (!existing || !Buffer.from(bytes).equals(existing)) {
+				await fs.promises.mkdir(path.dirname(destPath), { recursive: true });
+				await fs.promises.writeFile(destPath, bytes);
+			}
+		}
+		return { baseDir: targetDir, filePath: path.join(targetDir, "SKILL.md") };
+	})();
+	materializedBuiltinSkillDirs.set(cacheKey, promise);
+	try {
+		return await promise;
+	} catch (error) {
+		materializedBuiltinSkillDirs.delete(cacheKey);
+		throw error;
+	}
 }
 
 async function loadSkills(_ctx: LoadContext): Promise<LoadResult<Skill>> {

@@ -5387,6 +5387,7 @@ export class AgentSession implements SettingsScope, AgentViewSession {
 		}
 
 		if (event.type === "tool_execution_start") {
+			this.#todo.onToolExecutionStart(event.toolCallId);
 			this.#recordToolExecutionStart(event);
 		}
 

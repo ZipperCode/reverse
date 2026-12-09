@@ -11,6 +11,7 @@
 import * as fs from "node:fs/promises";
 import type { ToolTier } from "@reverse/agent";
 import { SHELL_PROCESS_SELECTOR } from "@reverse/utils";
+import { isBunVirtualPath, materializeBuiltinSkillDir } from "../discovery/builtin-skills";
 import { getActiveSkills } from "../extensibility/skills";
 import { LocalProtocolHandler, resolveLocalRoot } from "../internal-urls/local-protocol";
 import { InternalUrlRouter } from "../internal-urls/router";
@@ -54,8 +55,11 @@ export async function shellMounts(context: ResolveContext, tier: ToolTier): Prom
 	for (const skill of context.skills ?? getActiveSkills()) {
 		// A namespaced skill (`<plugin>/<name>`) spans two URL segments.
 		const url = `skill://${skill.name.split("/").map(encodeURIComponent).join("/")}`;
-		script += mount("-r ", url, skill.baseDir);
-		script += mount("-r -e ", url, skill.filePath);
+		const materialized = isBunVirtualPath(skill.filePath) ? await materializeBuiltinSkillDir(skill) : undefined;
+		const baseDir = materialized?.baseDir ?? skill.baseDir;
+		const filePath = materialized?.filePath ?? skill.filePath;
+		script += mount("-r ", url, baseDir);
+		script += mount("-r -e ", url, filePath);
 	}
 	for (const attachment of context.session?.getImageAttachments?.() ?? []) {
 		script += mount("-r -e ", attachment.uri, attachment.sourcePath);

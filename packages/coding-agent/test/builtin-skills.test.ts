@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { getAllProvidersInfo, resetCapabilityForTests, setDisabledProviders } from "@reverse/coding-agent/capability";
@@ -322,5 +322,46 @@ describe("bundled reverse skills shipped with the package", () => {
 			rmSync(tempUserDir, { recursive: true, force: true });
 			rmSync(cwd, { recursive: true, force: true });
 		}
+	});
+
+	it("materializes Bun virtual builtin skill paths onto real host files for locate and missing-subpath errors", async () => {
+		const handler = new SkillProtocolHandler();
+		setActiveSkills([
+			{
+				name: "reverse-tool-guide",
+				description: "Canonical usage guide",
+				filePath: "B:\\~BUN\\root\\SKILL-test.md",
+				baseDir: "B:\\~BUN\\root",
+				source: "builtin-skills:user",
+				_source: {
+					provider: "builtin-skills",
+					providerName: "Bundled Skills",
+					path: "B:\\~BUN\\root\\SKILL-test.md",
+					level: "user",
+				},
+			},
+		]);
+
+		const locatedDir = await handler.locate(parseInternalUrl("skill://reverse-tool-guide"), undefined, {
+			directory: true,
+		});
+		expect(locatedDir).not.toBeNull();
+		expect(locatedDir?.includes("~BUN")).toBe(false);
+		expect(existsSync(locatedDir!)).toBe(true);
+
+		const locatedFile = await handler.locate(parseInternalUrl("skill://reverse-tool-guide"), undefined, {
+			directory: false,
+		});
+		expect(locatedFile).not.toBeNull();
+		expect(locatedFile?.includes("~BUN")).toBe(false);
+		expect(existsSync(locatedFile!)).toBe(true);
+
+		const ref = await handler.resolve(parseInternalUrl("skill://reverse-tool-guide/references/cli-tools.md"));
+		expect(ref.content).toContain("CLI");
+
+		const missingErr = await handler
+			.resolve(parseInternalUrl("skill://reverse-tool-guide/references/does-not-exist.md"))
+			.catch(e => e);
+		expect(missingErr).toBeInstanceOf(MissingSkillResourceError);
 	});
 });

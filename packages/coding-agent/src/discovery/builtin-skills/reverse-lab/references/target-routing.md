@@ -78,7 +78,7 @@ Once the format and packing status are determined, dispatch to the corresponding
 
 ### Route N: Native Binaries (Linux ELF, Apple Mach-O & Universal, Firmware)
 - **Artifacts**: Linux/POSIX ELF (`.so`, executables, `.o`), Apple Mach-O (`.dylib`, executables, Universal Fat binaries), cross-compiled embedded binaries, raw firmware/memory blobs.
-- **Core Strategy**: Start with zero-dependency built-in `triage` to profile format, architecture, bitness, endianness, section table, stripped status, and Fat slices. Proceed to `read-binary` (IDA Pro) or `r2_inspect` / `radare2` for deep symbol, section, relocation, and decompilation analysis. Use `frida` (one-shot hooks/traces) or `frida_session` (persistent multi-turn analysis sessions) or LLDB/GDB for dynamic verification.
+- **Core Strategy**: Start with zero-dependency built-in `triage` to profile format, architecture, bitness, endianness, section table, stripped status, and Fat slices. Proceed to `eval` `dsm` / `read` selectors (IDA Pro / Ghidra) or `r2_inspect` / `radare2` for deep symbol, section, relocation, and decompilation analysis. Use `frida` (one-shot hooks/traces) or `frida_session` (persistent multi-turn analysis sessions) or LLDB/GDB for dynamic verification.
 - **Protection Analysis**: Use `instruction_trace` for bounded dynamic instruction and memory read capture via QBDI/Stalker. Use `native_recover` for multi-path bounded DSE exploration, handler semantic extraction, guarded ITE merging, and differential verification. Use `deobfuscate` (`backend: "d810-ng"` or `"msynth"`) for control-flow unflattening (OLLVM) and MBA algebraic simplification.
 - **Reference**: `skill://native-binary-reverse`.
 

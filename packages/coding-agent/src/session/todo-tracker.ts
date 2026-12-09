@@ -246,6 +246,17 @@ export class TodoTracker {
 		});
 	}
 
+	/**
+	 * Refreshes active task and plan generation when execution actually starts,
+	 * after any exclusive `todo` call earlier in the same batch has committed.
+	 */
+	onToolExecutionStart(toolCallId: string): void {
+		const reservation = this.#callReservations.get(toolCallId);
+		if (!reservation) return;
+		reservation.activeTaskContent = nextActionableTask(this.#phases)?.content;
+		reservation.generation = maxTodoGeneration(this.#phases);
+	}
+
 	/** Removes a call-start reservation when a tool call is blocked or cancelled before completion. */
 	cancelToolCall(toolCallId: string): void {
 		this.#callReservations.delete(toolCallId);
@@ -633,6 +644,44 @@ export class TodoTracker {
 		activeTaskContent?: string;
 		generation: number;
 	}): void {
+		const detailsRec = isRecord(input.details) ? input.details : undefined;
+		if (detailsRec && Array.isArray(detailsRec.toolCommands) && detailsRec.toolCommands.length > 0) {
+			const dispatches = detailsRec.toolCommands.filter((entry): entry is Record<string, unknown> =>
+				isRecord(entry),
+			);
+			const nonHelp = dispatches.filter(entry => entry.mode !== "help");
+			if (nonHelp.length > 1) {
+				for (let idx = 0; idx < nonHelp.length; idx++) {
+					const cmd = nonHelp[idx]!;
+					this.#recordSingleObservedToolOutcome({
+						toolCallId: `${input.toolCallId}#cmd:${idx}`,
+						toolName: input.toolName,
+						args: isRecord(cmd.args) ? cmd.args : undefined,
+						details: { toolCommands: [cmd] },
+						isError: Boolean(input.isError || (typeof cmd.exitCode === "number" && cmd.exitCode !== 0)),
+						useless: input.useless,
+						timestamp: input.timestamp,
+						activeTaskContent: input.activeTaskContent,
+						generation: input.generation,
+					});
+				}
+				return;
+			}
+		}
+		this.#recordSingleObservedToolOutcome(input);
+	}
+
+	#recordSingleObservedToolOutcome(input: {
+		toolCallId: string;
+		toolName: string;
+		args?: unknown;
+		details?: unknown;
+		isError: boolean;
+		useless?: boolean;
+		timestamp?: number;
+		activeTaskContent?: string;
+		generation: number;
+	}): void {
 		if (this.#recordedCallIds.has(input.toolCallId)) return;
 		const outcome = evaluateToolSemanticOutcome(
 			input.toolName,
@@ -642,7 +691,6 @@ export class TodoTracker {
 			input.useless,
 		);
 		if (outcome.ignored) return;
-
 		if (this.#recordedCallIds.size >= MAX_RECENT_EXECUTIONS) {
 			const oldestCallId = this.#recordedCallIds.values().next().value;
 			if (oldestCallId !== undefined) this.#recordedCallIds.delete(oldestCallId);

@@ -285,6 +285,11 @@ const LEGACY_BUILTIN_TOOL_NAME_ALIASES: ReadonlyMap<string, BuiltinToolName> = n
 ]);
 const CANONICAL_TOOL_NAMES: ReadonlySet<string> = new Set([...BUILTIN_TOOL_NAMES, ...HIDDEN_TOOL_NAMES]);
 
+/** Whether `name` is a canonical built-in or hidden tool ID. */
+export function isCanonicalToolName(name: string): boolean {
+	return CANONICAL_TOOL_NAMES.has(name);
+}
+
 /** Canonicalize built-in IDs and legacy aliases. Leave plugin names unchanged. */
 export function normalizeToolName(name: string): string {
 	const lower = name.toLowerCase();

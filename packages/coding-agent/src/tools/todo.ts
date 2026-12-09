@@ -31,6 +31,7 @@ export type {
 	TodoToolDetails,
 };
 import { normalizePathLikeInput, resolveToCwd } from "./path-utils";
+import { isCanonicalToolName, isMCPToolName, normalizeToolName } from "./builtin-names";
 
 /** Whether an unknown value is a persisted todo phase. */
 export function isTodoPhase(value: unknown): value is TodoPhase {
@@ -465,6 +466,19 @@ export interface ObservedToolExecutionResult {
 }
 
 const stripXdPrefix = (name: string): string => name.replace(/^xd:\/\//i, "");
+function normalizeAcceptanceToolName(raw: string): string {
+	const stripped = stripXdPrefix(raw.trim());
+	const direct = normalizeToolName(stripped);
+	if (direct !== stripped) return direct;
+	if (stripped.startsWith("_")) {
+		const unprefixed = stripped.slice(1);
+		const normalizedUnprefixed = normalizeToolName(unprefixed);
+		if (isCanonicalToolName(normalizedUnprefixed) || isMCPToolName(unprefixed)) {
+			return normalizedUnprefixed;
+		}
+	}
+	return stripped;
+}
 function extractActionFromRecord(rec: Record<string, unknown> | undefined): string | undefined {
 	if (!rec) return undefined;
 	for (const key of ["action", "mode", "op", "operation", "command"]) {
@@ -586,14 +600,10 @@ export function evaluateToolSemanticOutcome(
 	let effectiveArgs = outerArgs;
 	if (primaryCommand && typeof primaryCommand.tool === "string" && primaryCommand.tool.trim().length > 0) {
 		effectiveToolName = stripXdPrefix(primaryCommand.tool.trim());
-		if (isRecord(primaryCommand.args)) {
-			effectiveArgs = primaryCommand.args;
-		}
+		effectiveArgs = isRecord(primaryCommand.args) ? primaryCommand.args : undefined;
 	} else if (xdev && typeof xdev.tool === "string" && xdev.tool.trim().length > 0) {
 		effectiveToolName = stripXdPrefix(xdev.tool.trim());
-		if (isRecord(xdev.args)) {
-			effectiveArgs = xdev.args;
-		}
+		effectiveArgs = isRecord(xdev.args) ? xdev.args : undefined;
 	} else if (
 		(rawToolName === "write" || rawToolName === "read") &&
 		outerArgs &&
@@ -811,6 +821,7 @@ export function maxTodoGeneration(phases: readonly TodoPhase[]): number {
 
 /** `customType` of the async-result delivery follow-up (stable wire string). */
 const ASYNC_RESULT_CUSTOM_TYPE = "async-result";
+const TOOL_EXECUTION_START_CUSTOM_TYPE = "tool_execution_start";
 
 interface PendingAsyncCall {
 	callId: string;
@@ -855,6 +866,7 @@ function settledAsyncOutcome(job: Record<string, unknown>): {
  */
 export function extractBranchToolExecutions(entries: readonly SessionEntry[]): ObservedToolExecutionResult[] {
 	const callArgsById = new Map<string, { toolName: string; args?: Record<string, unknown>; generation: number }>();
+	const startedGenerationByCallId = new Map<string, number>();
 	const pendingAsyncByJobId = new Map<string, PendingAsyncCall>();
 	const results: ObservedToolExecutionResult[] = [];
 	const seenCallIds = new Set<string>();
@@ -939,6 +951,12 @@ export function extractBranchToolExecutions(entries: readonly SessionEntry[]): O
 				}
 				continue;
 			}
+			if (customType === TOOL_EXECUTION_START_CUSTOM_TYPE && isRecord(data) && typeof data.toolCallId === "string") {
+				startedGenerationByCallId.set(data.toolCallId, generation);
+				const callMeta = callArgsById.get(data.toolCallId);
+				if (callMeta) callMeta.generation = generation;
+				continue;
+			}
 			continue;
 		}
 		if (entry.type !== "message") continue;
@@ -957,7 +975,11 @@ export function extractBranchToolExecutions(entries: readonly SessionEntry[]): O
 				if (!isRecord(block) || block.type !== "toolCall" || typeof block.id !== "string") continue;
 				const name = typeof block.name === "string" ? block.name : "";
 				const args = isRecord(block.arguments) ? block.arguments : undefined;
-				callArgsById.set(block.id, { toolName: name, args, generation });
+				callArgsById.set(block.id, {
+					toolName: name,
+					args,
+					generation: startedGenerationByCallId.get(block.id) ?? generation,
+				});
 			}
 			continue;
 		}
@@ -1031,17 +1053,19 @@ export function extractBranchToolExecutions(entries: readonly SessionEntry[]): O
 				isRecord(entry),
 			);
 			if (dispatches.length > 0) {
-				for (let idx = 0; idx < dispatches.length; idx++) {
-					const cmd = dispatches[idx]!;
+				const nonHelp = dispatches.filter(entry => entry.mode !== "help");
+				const activeDispatches = nonHelp.length > 0 ? nonHelp : dispatches;
+				for (let idx = 0; idx < activeDispatches.length; idx++) {
+					const cmd = activeDispatches[idx]!;
 					const cmdOutcome = evaluateToolSemanticOutcome(
 						msg.toolName,
 						{ toolCommands: [cmd] },
 						Boolean(msg.isError || (typeof cmd.exitCode === "number" && cmd.exitCode !== 0)),
-						isRecord(cmd.args) ? cmd.args : callMeta?.args,
+						isRecord(cmd.args) ? cmd.args : undefined,
 						msg.useless,
 					);
 					if (cmdOutcome.ignored) continue;
-					const cmdCallId = dispatches.length === 1 ? callId : `${callId}#cmd:${idx}`;
+					const cmdCallId = activeDispatches.length === 1 ? callId : `${callId}#cmd:${idx}`;
 					upsert({
 						toolCallId: cmdCallId,
 						entryId: entry.id,
@@ -1093,6 +1117,9 @@ export function extractBranchToolExecutions(entries: readonly SessionEntry[]): O
 
 function canonicalTargetValue(raw: string, cwd: string | undefined): string {
 	const trimmed = raw.trim();
+	if (/^skill:\/\//i.test(trimmed)) {
+		return trimmed.replace(/\/SKILL\.md$/i, "").replace(/\/+$/, "");
+	}
 	if (!cwd || !trimmed || /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
 	if (trimmed.includes("/") || trimmed.includes("\\") || trimmed.startsWith(".")) {
 		try {
@@ -1109,10 +1136,14 @@ export function matchesToolTargetCriterion(
 	observed: { effectiveToolName: string; toolName?: string; action?: string; target?: string },
 	cwd?: string,
 ): boolean {
-	const reqTool = stripXdPrefix(criterion.tool.trim());
-	const obsEffective = stripXdPrefix(observed.effectiveToolName.trim());
-	const obsRaw = observed.toolName ? stripXdPrefix(observed.toolName.trim()) : "";
-	if (reqTool !== obsEffective && reqTool !== obsRaw) return false;
+	const reqTool = normalizeAcceptanceToolName(criterion.tool);
+	const obsEffective = normalizeAcceptanceToolName(observed.effectiveToolName);
+	const obsRaw = observed.toolName ? normalizeAcceptanceToolName(observed.toolName) : "";
+	const matchesTool =
+		reqTool === obsEffective ||
+		reqTool === obsRaw ||
+		(reqTool.startsWith("_") && (reqTool.slice(1) === obsEffective || reqTool.slice(1) === obsRaw));
+	if (!matchesTool) return false;
 	if (criterion.action !== undefined && criterion.action.trim().length > 0) {
 		const reqAction = criterion.action.trim();
 		const obsAction = (observed.action ?? "").trim();
@@ -1194,26 +1225,37 @@ export function validateTodoTaskCompletion(
 					error: `Cannot mark task "${task.content}" as done: call_id "${callId}" belongs to fallback task "${fallbackTasks.map(f => f.content).join(", ")}" and cannot close the original task.`,
 				};
 			}
-			const obs = byCallId.get(callId);
-			if (!obs) {
+			const direct = byCallId.get(callId);
+			const matched = direct
+				? [direct]
+				: observedExecutions.filter(obs => obs.toolCallId.startsWith(`${callId}#cmd:`));
+			if (matched.length === 0) {
 				return {
 					ok: false,
 					error: `Cannot mark task "${task.content}" as done: cited call_id "${callId}" was not found in the session tool execution history.`,
 				};
 			}
-			if (isFallbackAttributed(obs)) {
-				return {
-					ok: false,
-					error: `Cannot mark task "${task.content}" as done: cited call_id "${callId}" was executed under fallback task "${obs.activeTaskContent}" and cannot close the original task.`,
-				};
+			for (const obs of matched) {
+				if (fallbackEvidenceCallIds.has(obs.toolCallId)) {
+					return {
+						ok: false,
+						error: `Cannot mark task "${task.content}" as done: call_id "${callId}" belongs to fallback task "${fallbackTasks.map(f => f.content).join(", ")}" and cannot close the original task.`,
+					};
+				}
+				if (isFallbackAttributed(obs)) {
+					return {
+						ok: false,
+						error: `Cannot mark task "${task.content}" as done: cited call_id "${callId}" was executed under fallback task "${obs.activeTaskContent}" and cannot close the original task.`,
+					};
+				}
+				if (obs.generation < minGeneration) {
+					return {
+						ok: false,
+						error: `Cannot mark task "${task.content}" as done: cited call_id "${callId}" is from a prior todo plan generation (${obs.generation} < ${minGeneration}).`,
+					};
+				}
+				explicitRecords.push(obs);
 			}
-			if (obs.generation < minGeneration) {
-				return {
-					ok: false,
-					error: `Cannot mark task "${task.content}" as done: cited call_id "${callId}" is from a prior todo plan generation (${obs.generation} < ${minGeneration}).`,
-				};
-			}
-			explicitRecords.push(obs);
 		}
 	}
 
@@ -1378,7 +1420,7 @@ function normalizeAcceptanceInput(
 	return arr.map(item => {
 		const target: TodoAcceptanceTarget = {
 			kind: "tool_callable",
-			tool: stripXdPrefix(item.tool.trim()),
+			tool: normalizeAcceptanceToolName(item.tool),
 		};
 		if (item.action !== undefined && item.action.trim().length > 0) target.action = item.action.trim();
 		if (item.target !== undefined && item.target.trim().length > 0) target.target = item.target.trim();

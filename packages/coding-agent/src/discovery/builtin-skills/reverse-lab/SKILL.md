@@ -46,9 +46,9 @@ Classify the artifact before invoking heavy tools:
 
 | Target Category | Signature / Extension | Initial Inspection | Reference Guide |
 | :--- | :--- | :--- | :--- |
-| **Native Binary** | ELF (`\x7fELF`), Mach-O (`\xcf\xfa\xed\xfe`, `\xce\xfa\xed\xfe`), Fat Mach-O (`\xca\xfe\xba\xbe`), `.so`, `.dylib`, `.o`, raw/firmware | `triage` / `read-binary` (IDA) / `r2_inspect` | `skill://native-binary-reverse` |
+| **Native Binary** | ELF (`\x7fELF`), Mach-O (`\xcf\xfa\xed\xfe`, `\xce\xfa\xed\xfe`), Fat Mach-O (`\xca\xfe\xba\xbe`), `.so`, `.dylib`, `.o`, raw/firmware | `triage` / `eval` `dsm` & `read` selectors (IDA/Ghidra) / `r2_inspect` | `skill://native-binary-reverse` |
 | **Android** | `.apk`, `.aab`, `.dex`, JNI `.so` in APK context, `AndroidManifest.xml` | `android_package_inspect` (native container/DEX/manifest/signing/resources) / `app_experiment` (device lab) / `droidasc getmanifest` / `jadx` / `apktool` | `skill://reverse-lab/references/android.md` |
-| **Windows PE / .NET** | `MZ` header, `.exe`, `.dll`, `.sys`, `.node` (PE32/PE32+) | `dotnet_inspect` (.NET) / `triage` / `read-binary` (IDA) / `ghidra_inspect` / `r2_inspect` | `skill://reverse-lab/references/windows.md` |
+| **Windows PE / .NET** | `MZ` header, `.exe`, `.dll`, `.sys`, `.node` (PE32/PE32+) | `dotnet_inspect` (.NET) / `triage` / `eval` `dsm` & `read` selectors (IDA/Ghidra) / `ghidra_inspect` / `r2_inspect` | `skill://reverse-lab/references/windows.md` |
 | **Virtualized / Packed (VMP)** | High entropy sections (> 7.2), `.vmp0`/`.vmp1`, VM entry dispatcher calls | `triage` / `vmp_dump` (at OEP) / `native_devirtualize` / `triton_analyze` | `skill://vmp-reverse` |
 | **Web & JS** | `.js`, `.mjs`, `.wasm`, `.html`, SourceMaps, HAR/JSON | `browser_reverse_session` / `sourcemap_inspect` / `js_hook_preset` / `ast_grep` / `wasm_inspect` / `javascript_application` / `browser-relay` | `skill://reverse-lab/references/web-protocol.md` |
 | **Protocol & Network** | Raw TCP/TLS, `.pcap`, `.pcapng`, WebSocket frames, HTTP API payloads | `pcap_inspect` (native PCAP/PCAPNG) / `websocket_observe` / Network interception | `skill://reverse-lab/references/web-protocol.md` |
@@ -289,7 +289,7 @@ Reverse engineering tools evaluate five distinct readiness tiers:
 ### Graceful Tool Degradation Ladders
 When an external tool is declined or unavailable, smoothly step down the ladder without halting:
 - **Android**: reverse native `android_package_inspect` (container/DEX/manifest/signing/resources) ➔ `droidasc` (instant on-demand) ➔ `jadx` ➔ `apktool` (smali) ➔ `unzip`/`dexdump`.
-- **Native / ELF / Mach-O / PE**: reverse native `triage` (built-in headers/entropy) ➔ native `dotnet_inspect` (.NET PE/CIL) ➔ `read-binary` (IDA Pro) / `ghidra_inspect` (Ghidra headless) / `r2_inspect` (radare2) ➔ `radare2` (`r2`) ➔ `objdump`/`readelf`/`nm`/`strings`/posix binutils.
+- **Native / ELF / Mach-O / PE**: reverse native `triage` (built-in headers/entropy) ➔ native `dotnet_inspect` (.NET PE/CIL) ➔ `eval` `dsm` & `read` selectors (IDA Pro / Ghidra) / `ghidra_inspect` (Ghidra headless) / `r2_inspect` (radare2) ➔ `radare2` (`r2`) ➔ `objdump`/`readelf`/`nm`/`strings`/posix binutils.
 - **Web / JS**: `browser_reverse_session` (live tab, preset injection, network/WebSocket/console capture) ➔ native `js_hook_preset` (safe instrumentation) ➔ `browser-relay` / CDP ➔ Headless HTTP / curl + native `ast_grep` + native `wasm_inspect` (`info`/`strings`/`search`) + native `javascript_application` (Electron/ASAR) + native `sourcemap_inspect` (VLQ/sourcesContent); `wasm2wat` only for full WAT.
 - **Protocol & Network**: reverse native `pcap_inspect` (PCAP/PCAPNG headers/packets/endpoints/DNS) + `websocket_observe` (WebSocket capture) ➔ `tshark` / `tcpdump` ➔ `mitmproxy` / `mitmdump` ➔ curl/raw scripts.
 - **Database & Storage**: reverse native `sqlite_inspect` (schema/tables/rows/WAL) ➔ `sqlite3` CLI (read-only) ➔ Python/Node `sqlite3` scripts.

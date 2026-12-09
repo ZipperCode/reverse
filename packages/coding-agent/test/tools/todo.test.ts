@@ -14,6 +14,8 @@ import {
 	phasesToMarkdown,
 	type ToolSession,
 } from "@reverse/coding-agent/tools";
+import { evaluateToolSemanticOutcome } from "@reverse/coding-agent/tools/todo";
+import { TodoTracker } from "@reverse/coding-agent/session/todo-tracker";
 import {
 	selectCollapsedTodos,
 	TODO_STRIKE_FRAME_MS,
@@ -1356,5 +1358,262 @@ describe("TodoTool evidence provenance (#21): docs reads, async settlement, disp
 		const closed = await tool.execute("done-original-ok", { op: "done", task: "triton symbolic trace" });
 		expect(closed.isError).toBeUndefined();
 		expect(closed.details?.phases[0]?.tasks[0]?.evidence?.[0]?.toolCallId).toBe("triton-original-ok");
+	});
+
+	it("updates call generation at tool_execution_start when todo(init) and the first read share one assistant turn", async () => {
+		const { session, sessionManager } = createJournalSession("/workspace/proj");
+		const tool = new TodoTool(session);
+
+		// Same assistant turn emits todo(init) followed by read(skill://native-binary-reverse).
+		sessionManager.appendMessage({
+			role: "assistant",
+			content: [
+				{
+					type: "toolCall",
+					id: "init-same-turn",
+					name: "todo",
+					arguments: {
+						op: "init",
+						items: [
+							{
+								content: "read skill",
+								acceptance: { kind: "tool_callable", tool: "read", target: "skill://native-binary-reverse" },
+							},
+						],
+					},
+				},
+				{
+					type: "toolCall",
+					id: "read-same-turn",
+					name: "read",
+					arguments: { path: "skill://native-binary-reverse" },
+				},
+			],
+			api: "anthropic-messages",
+			provider: "anthropic",
+			model: "claude-sonnet-4-5",
+			usage: {
+				input: 0,
+				output: 0,
+				cacheRead: 0,
+				cacheWrite: 0,
+				totalTokens: 0,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			},
+			stopReason: "toolUse",
+			timestamp: Date.now(),
+		});
+
+		// Exclusive todo(init) executes and commits generation 1 before read starts.
+		await runTodo(tool, sessionManager, "init-same-turn", {
+			op: "init",
+			items: [
+				{
+					content: "read skill",
+					acceptance: { kind: "tool_callable", tool: "read", target: "skill://native-binary-reverse" },
+				},
+			],
+		});
+		sessionManager.appendCustomEntry("tool_execution_start", {
+			toolCallId: "read-same-turn",
+			toolName: "read",
+			startedAt: new Date().toISOString(),
+		});
+		sessionManager.appendMessage({
+			role: "toolResult",
+			toolCallId: "read-same-turn",
+			toolName: "read",
+			content: [{ type: "text", text: "skill body" }],
+			isError: false,
+			timestamp: Date.now(),
+		});
+
+		const done = await tool.execute("done-same-turn", { op: "done", task: "read skill" });
+		expect(done.isError).toBeUndefined();
+		expect(done.details?.phases[0]?.tasks[0]?.evidence?.[0]?.toolCallId).toBe("read-same-turn");
+	});
+
+	it("matches Claude-prefixed acceptance tool names, skill:// instruction aliases, and pre-assistant tool_execution_start", async () => {
+		const { session, sessionManager } = createJournalSession("/workspace/proj");
+		const tool = new TodoTool(session);
+
+		await runTodo(tool, sessionManager, "init-prefixed", {
+			op: "init",
+			items: [
+				{
+					content: "read skill via _read",
+					acceptance: { kind: "tool_callable", tool: "_read", target: "skill://native-binary-reverse/SKILL.md" },
+				},
+				{
+					content: "call mcp via _mcp",
+					acceptance: { kind: "tool_callable", tool: "_mcp__unidbg__call" },
+				},
+			],
+		});
+
+		// Simulate async message persistence landing after synchronous tool_execution_start.
+		sessionManager.appendCustomEntry("tool_execution_start", {
+			toolCallId: "read-prefixed",
+			toolName: "read",
+			startedAt: new Date().toISOString(),
+		});
+		appendAssistantCall(sessionManager, "read-prefixed", "read", { path: "skill://native-binary-reverse" });
+		appendToolResult(sessionManager, "read-prefixed", "read", { text: "skill body" });
+
+		appendAssistantCall(sessionManager, "mcp-prefixed", "mcp__unidbg__call", {});
+		appendToolResult(sessionManager, "mcp-prefixed", "mcp__unidbg__call", { text: "ok" });
+
+		const doneRead = await tool.execute("done-prefixed-read", {
+			op: "done",
+			task: "read skill via _read",
+			call_id: "read-prefixed",
+		});
+		expect(doneRead.isError).toBeUndefined();
+		expect(doneRead.details?.phases[0]?.tasks[0]?.evidence?.[0]?.toolCallId).toBe("read-prefixed");
+
+		const doneMcp = await tool.execute("done-prefixed-mcp", {
+			op: "done",
+			task: "call mcp via _mcp",
+		});
+		expect(doneMcp.isError).toBeUndefined();
+		expect(doneMcp.details?.phases[0]?.tasks[1]?.evidence?.[0]?.toolCallId).toBe("mcp-prefixed");
+	});
+
+	it("clears compound bash toolCommand arg failures on retry and resolves multi-command call_id citations", async () => {
+		const { session, sessionManager } = createJournalSession("/workspace/proj");
+		const tool = new TodoTool(session);
+		const tracker = new TodoTracker({
+			agent: { state: { messages: [] } } as never,
+			sessionManager,
+			settings: session.settings,
+			model: () => undefined,
+			agentKind: () => "main",
+			emitSessionEvent: async () => {},
+			scheduleAgentContinue: () => {},
+			promptGeneration: () => 0,
+			hasWakeSources: () => false,
+			getActiveToolNames: () => ["todo", "bash"],
+			getEnabledToolNames: () => ["todo", "bash"],
+			toolRegistry: () => new Map(),
+			planModeEnabled: () => false,
+			goalBudgetLimited: () => false,
+			prewalkWillHandoff: () => false,
+			consumeLastServedToolChoiceLabel: () => undefined,
+		});
+
+		const initRes = await runTodo(tool, sessionManager, "init-compound", {
+			op: "init",
+			items: ["load skills", "inspect binary"],
+		});
+		tracker.setPhases(initRes.details?.phases ?? []);
+		session.setTodoPhases?.(tracker.phases);
+
+		// Compound bash call: help + failing toolCommand (exitCode 2, no parsed args) + help.
+		const failArgs = {
+			command:
+				'binary_metadata_inspect --help; binary_metadata_inspect -j \'{"path":"sample.so"}\'; r2_inspect --help',
+		};
+		const failDetails = {
+			toolCommands: [
+				{ tool: "binary_metadata_inspect", mode: "help", exitCode: 0 },
+				{ tool: "binary_metadata_inspect", mode: "execute", exitCode: 2 },
+				{ tool: "r2_inspect", mode: "help", exitCode: 0 },
+			],
+		};
+		const failOutcome = evaluateToolSemanticOutcome("bash", failDetails, false, failArgs);
+		expect(failOutcome.semanticSuccess).toBe(false);
+		expect(failOutcome.effectiveToolName).toBe("binary_metadata_inspect");
+		expect(failOutcome.action).toBeUndefined();
+
+		tracker.beforeToolCall("bash-fail-cmd", "bash", failArgs);
+		appendAssistantCall(sessionManager, "bash-fail-cmd", "bash", failArgs);
+		appendToolResult(sessionManager, "bash-fail-cmd", "bash", { isError: false, details: failDetails });
+		tracker.onToolResult("bash", false, {
+			toolCallId: "bash-fail-cmd",
+			toolName: "bash",
+			details: failDetails,
+			isError: false,
+		});
+		session.setTodoPhases?.(tracker.phases);
+		expect(tracker.phases[0]?.tasks[0]?.unresolvedFailures?.length).toBe(1);
+		expect(tracker.phases[0]?.tasks[0]?.unresolvedFailures?.[0]?.action).toBeUndefined();
+
+		// Retry succeeds with explicit action: "info" and clears the failure on the active task.
+		const okArgs = {
+			command: 'binary_metadata_inspect --help; binary_metadata_inspect -j \'{"action":"info","path":"sample.so"}\'',
+		};
+		const okDetails = {
+			toolCommands: [
+				{ tool: "binary_metadata_inspect", mode: "help", exitCode: 0 },
+				{
+					tool: "binary_metadata_inspect",
+					mode: "execute",
+					exitCode: 0,
+					args: { action: "info", path: "sample.so" },
+					inner: { action: "info", path: "sample.so" },
+				},
+			],
+		};
+		tracker.beforeToolCall("bash-ok-cmd", "bash", okArgs);
+		appendAssistantCall(sessionManager, "bash-ok-cmd", "bash", okArgs);
+		appendToolResult(sessionManager, "bash-ok-cmd", "bash", { isError: false, details: okDetails });
+		tracker.onToolResult("bash", false, {
+			toolCallId: "bash-ok-cmd",
+			toolName: "bash",
+			details: okDetails,
+			isError: false,
+		});
+		session.setTodoPhases?.(tracker.phases);
+		expect(tracker.phases[0]?.tasks[0]?.unresolvedFailures).toBeUndefined();
+
+		const doneFirst = await runTodo(tool, sessionManager, "done-after-retry", {
+			op: "done",
+			task: "load skills",
+			call_id: "bash-ok-cmd",
+		});
+		expect(doneFirst.isError).toBeUndefined();
+		expect(doneFirst.details?.phases[0]?.tasks[0]?.status).toBe("completed");
+		tracker.setPhases(doneFirst.details?.phases ?? []);
+
+		// Multi-command bash call (2 non-help dispatches) resolves via parent call_id.
+		const multiArgs = {
+			command: 'r2_inspect -j \'{"action":"info","path":"sample.so"}\'; evidence -j \'{"action":"add"}\'',
+		};
+		const multiDetails = {
+			toolCommands: [
+				{
+					tool: "r2_inspect",
+					mode: "execute",
+					exitCode: 0,
+					args: { action: "info", path: "sample.so" },
+					inner: { action: "info", path: "sample.so" },
+				},
+				{
+					tool: "evidence",
+					mode: "execute",
+					exitCode: 0,
+					args: { action: "add" },
+					inner: { action: "add" },
+				},
+			],
+		};
+		tracker.beforeToolCall("bash-multi-cmd", "bash", multiArgs);
+		appendAssistantCall(sessionManager, "bash-multi-cmd", "bash", multiArgs);
+		appendToolResult(sessionManager, "bash-multi-cmd", "bash", { isError: false, details: multiDetails });
+		tracker.onToolResult("bash", false, {
+			toolCallId: "bash-multi-cmd",
+			toolName: "bash",
+			details: multiDetails,
+			isError: false,
+		});
+		session.setTodoPhases?.(tracker.phases);
+
+		const doneSecond = await runTodo(tool, sessionManager, "done-multi", {
+			op: "done",
+			task: "inspect binary",
+			call_id: "bash-multi-cmd",
+		});
+		expect(doneSecond.isError).toBeUndefined();
+		expect(doneSecond.details?.phases[0]?.tasks[1]?.status).toBe("completed");
 	});
 });
