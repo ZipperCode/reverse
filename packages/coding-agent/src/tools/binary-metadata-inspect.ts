@@ -342,6 +342,27 @@ function parseContainer(buffer: Buffer): ParsedContainer {
 // Go Metadata Extraction
 // ============================================================================
 
+/**
+ * Validates Go's 8-byte pcHeader prefix (`magic`, `pad1=0`, `pad2=0`, `minLC` in {1,2,4}, `ptrSize` in {4,8})
+ * so incidental 4-byte negative offsets (e.g. `0xf2ffffff` = -14 in MSVC x86 PE code) do not trigger false Go hits.
+ */
+function hasValidPclntabHeader(buffer: Buffer, magic: Buffer): boolean {
+	let offset = 0;
+	while (offset + 8 <= buffer.length) {
+		const idx = buffer.indexOf(magic, offset);
+		if (idx === -1 || idx + 8 > buffer.length) return false;
+		const pad1 = buffer[idx + 4];
+		const pad2 = buffer[idx + 5];
+		const minLC = buffer[idx + 6];
+		const ptrSize = buffer[idx + 7];
+		if (pad1 === 0 && pad2 === 0 && (minLC === 1 || minLC === 2 || minLC === 4) && (ptrSize === 4 || ptrSize === 8)) {
+			return true;
+		}
+		offset = idx + 1;
+	}
+	return false;
+}
+
 export function inspectGoBuildInfo(buffer: Buffer): GoBuildInfo | undefined {
 	const buildSettings: Record<string, string> = {};
 	const dependencies: GoDependencyInfo[] = [];
@@ -354,14 +375,14 @@ export function inspectGoBuildInfo(buffer: Buffer): GoBuildInfo | undefined {
 	const magicIdx = buffer.indexOf(GO_BUILDINF_MAGIC);
 	const hasGoBuildInfoMagic = magicIdx !== -1;
 
-	// 2. Check for pclntab magic
-	if (buffer.includes(PCLNTAB_MAGIC_V20)) {
+	// 2. Check for pclntab header (validate full 8-byte pcHeader prefix, not bare 4-byte magic)
+	if (hasValidPclntabHeader(buffer, PCLNTAB_MAGIC_V20)) {
 		pclntabVersion = "go1.20+";
-	} else if (buffer.includes(PCLNTAB_MAGIC_V18)) {
+	} else if (hasValidPclntabHeader(buffer, PCLNTAB_MAGIC_V18)) {
 		pclntabVersion = "go1.18";
-	} else if (buffer.includes(PCLNTAB_MAGIC_V16)) {
+	} else if (hasValidPclntabHeader(buffer, PCLNTAB_MAGIC_V16)) {
 		pclntabVersion = "go1.16";
-	} else if (buffer.includes(PCLNTAB_MAGIC_V12)) {
+	} else if (hasValidPclntabHeader(buffer, PCLNTAB_MAGIC_V12)) {
 		pclntabVersion = "go1.2";
 	}
 

@@ -479,6 +479,76 @@ describe("ghidra_inspect transport and boundary handling", () => {
 			await removeWithRetries(tempDir);
 		}
 	});
+
+	it("persists initial import for explicit project_dir, remaps dot-prefixed paths, stages space/paren targets, and reuses with -noanalysis", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "ghidra-persist-"));
+		let remappedDir: string | undefined;
+		try {
+			const sampleName = "AliworkbenchQNDownload_(1.0.2.1) .exe";
+			const samplePath = path.join(tempDir, sampleName);
+			await fs.writeFile(samplePath, "MZ-dummy", "utf8");
+
+			const { runner, calls } = mockRunner("INFO  REPORT: Analysis succeeded\n");
+			const tool = new GhidraInspectTool(createTestSession(tempDir), {
+				which: () => "C:\\ghidra\\support\\analyzeHeadless.bat",
+				runner,
+			});
+
+			// 1. Initial analyze into a dot-prefixed project_dir (.reverse/...)
+			const first = await tool.execute("call-1", {
+				action: "analyze",
+				path: sampleName,
+				project_dir: ".reverse/analysis/wf_1/ghidra_proj",
+			});
+			expect(first.details.status).toBe("ok");
+			expect(first.details.projectDirRemapped).toBe(true);
+			remappedDir = first.details.projectDir;
+			expect(remappedDir).toBeDefined();
+			expect(remappedDir!.split(/[\\/]+/).some(seg => seg.startsWith("."))).toBe(false);
+			expect(textOf(first)).toContain("persisted project in");
+
+			const firstArgs = calls[0]!.args;
+			expect(firstArgs).toContain("-import");
+			expect(firstArgs).not.toContain("-readOnly");
+			expect(firstArgs).not.toContain("-deleteProject");
+			const importedArg = firstArgs[firstArgs.indexOf("-import") + 1]!;
+			expect(importedArg).not.toMatch(/[\s()]/);
+
+			// Simulate Ghidra creating the persisted project .rep directory
+			await fs.mkdir(path.join(remappedDir!, "reverse_headless_proj.rep"), { recursive: true });
+
+			// 2. Subsequent decompile reuses the persisted project with -process and -noanalysis
+			const { runner: decompRunner, calls: decompCalls } = mockRunner(
+				compactFrame({
+					status: "ok",
+					action: "decompile",
+					target: "WinMain",
+					output: "int WinMain() { return 0; }",
+				}),
+			);
+			const decompTool = new GhidraInspectTool(createTestSession(tempDir), {
+				which: () => "C:\\ghidra\\support\\analyzeHeadless.bat",
+				runner: decompRunner,
+			});
+			const second = await decompTool.execute("call-2", {
+				action: "decompile",
+				path: sampleName,
+				symbol: "WinMain",
+				project_dir: ".reverse/analysis/wf_1/ghidra_proj",
+			});
+			expect(second.details.status).toBe("ok");
+			expect(textOf(second)).toBe("int WinMain() { return 0; }");
+			expect(second.details.projectDir).toBe(remappedDir);
+			const secondArgs = decompCalls[0]!.args;
+			expect(secondArgs).toContain("-process");
+			expect(secondArgs).toContain("-noanalysis");
+			expect(secondArgs).toContain("-readOnly");
+			expect(secondArgs[secondArgs.indexOf("-process") + 1]).toBe(path.basename(importedArg));
+		} finally {
+			if (remappedDir) await removeWithRetries(remappedDir);
+			await removeWithRetries(tempDir);
+		}
+	});
 });
 describe("ghidra_inspect jni_enrich and findcrypt actions", () => {
 	it("previews JNI enrichment from confirmed RegisterNatives event without spawning Ghidra", async () => {

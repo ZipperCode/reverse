@@ -122,6 +122,15 @@ describe("parseToolArgs", () => {
 		// Only the exact harness intent description is harness-owned.
 		[["one", "two"], intent("Short present-participating intent for this call."), { i: "one", text: "two" }],
 		[["hello"], intent(HARNESS_INTENT), { text: "hello" }],
+		// Snake-case flags normalize to their unambiguous kebab-case schema names.
+		[
+			["run", "--app.cdp_url", "u", "--app.relay", "true"],
+			composed,
+			{ action: "run", app: { cdp_url: "u", relay: true } },
+		],
+		// Trailing boolean literal accepted once required positionals are satisfied.
+		[["--cache", "false"], cache, { cache: false }],
+		[["--cache", "true"], cache, { cache: true }],
 	])("binds %j", async (argv, target, expected, stdin = "") => {
 		expect(await parse(target, argv, { stdin })).toEqual(expected);
 	});

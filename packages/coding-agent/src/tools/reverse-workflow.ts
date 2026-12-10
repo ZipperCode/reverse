@@ -89,6 +89,7 @@ const reverseWorkflowSchema = type({
 	"id?": type("string").describe("Alias for workflow_id"),
 	"target?": type("string").describe("Path to target binary, package, capture, or script relative to project"),
 	"path?": type("string").describe("Alias for target"),
+	"target_path?": type("string").describe("Alias for target"),
 	"format?": type("string").describe("Explicit target format override (PE, ELF, Mach-O, APK, JS, WASM, PCAP, SQLite)"),
 	"goal?": type("string").describe("Analytical goal or objective for the reverse engineering workflow"),
 	"step_id?": type("string").describe("Target step identifier within the workflow (e.g. 'pe_step_1')"),
@@ -324,9 +325,11 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 
 		switch (params.action) {
 			case "create": {
-				const rawTarget = params.target ?? params.path;
+				const rawTarget = params.target ?? params.path ?? params.target_path;
 				if (!rawTarget) {
-					throw new ToolError("Target file path ('target' or 'path') is required for 'create' action.");
+					throw new ToolError(
+						"Target file path ('target', 'path', or 'target_path') is required for 'create' action.",
+					);
 				}
 
 				const targetPath = await resolveReadPath(rawTarget, this.session.cwd);
@@ -503,7 +506,7 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 					}
 				}
 
-				const rawTarget = params.target ?? params.path;
+				const rawTarget = params.target ?? params.path ?? params.target_path;
 				if (!rawTarget && !params.format) {
 					throw new ToolError(
 						"Either target path ('target') or format ('format') must be specified for 'plan' action.",
@@ -1780,7 +1783,7 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 					throw new ToolError("workflow_id is required for 'register_derivative' action.");
 				}
 
-				const targetFile = params.target ?? params.path ?? params.derivative_path;
+				const targetFile = params.target ?? params.path ?? params.target_path ?? params.derivative_path;
 				if (!targetFile) {
 					throw new ToolError("Derivative target file path ('target', 'path', or 'derivative_path') is required.");
 				}
@@ -1895,7 +1898,7 @@ export class ReverseWorkflowTool implements AgentTool<typeof reverseWorkflowSche
 					throw new ToolError("workflow_id is required for 'verify_lineage' action.");
 				}
 
-				const targetFile = params.target ?? params.path ?? params.derivative_path;
+				const targetFile = params.target ?? params.path ?? params.target_path ?? params.derivative_path;
 				const verificationResult = await store.verifyDerivative(workflowId, params.build_id, targetFile);
 
 				const workflow = await store.get(workflowId);

@@ -520,7 +520,7 @@ export class ReverseWorkspaceTool implements AgentTool<typeof reverseWorkspaceSc
 						`- **Outputs Recorded**: ${recordRes.run.outputs.length}`,
 						`- **Linked Workflow Artifact Refs**: ${recordRes.artifact_refs.length}`,
 						`- **Lifecycle**: \`finalized\`（已终结归档，不可追加产物或修改摘要/参数）。`,
-						`- **Next Steps**: 如需查阅历史实验请使用只读 \`recall\`；如需验证新假设或开展新实验，请调用 \`begin\` 创建新 run，切勿复用此 run_id。`,
+						`- **Next Steps**: 如本步骤已达成结论，请调用 \`reverse_workflow record\` 提交步骤状态并关联 \`evidence_ids\`（避免工作流长期停留在 \`pending\`）；如需查阅历史实验请使用只读 \`recall\`；如需验证新假设或开展新实验，请调用 \`begin\` 创建新 run，切勿复用此 run_id。`,
 					];
 
 					return {

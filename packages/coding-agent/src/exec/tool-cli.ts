@@ -781,7 +781,7 @@ export async function parseToolArgs(
 			continue;
 		}
 		const equals = argument.indexOf("=");
-		let rawFlag = argument.slice(2, equals < 0 ? undefined : equals);
+		let rawFlag = argument.slice(2, equals < 0 ? undefined : equals).replaceAll("_", "-");
 		const inline = equals < 0 ? undefined : argument.slice(equals + 1);
 		let leaf = leaves.find(candidate => flagName(candidate.path) === rawFlag);
 		let negative = false;
@@ -797,7 +797,19 @@ export async function parseToolArgs(
 			if (negative && inline !== undefined) {
 				throw new ToolCliUsageError(`invalid value for \`${argument}\`; expected a flag without a value`);
 			}
-			const value = inline === undefined ? !negative : coerce(leaf, inline, argument);
+			let value: unknown;
+			if (inline !== undefined) {
+				value = coerce(leaf, inline, argument);
+			} else if (
+				!negative &&
+				(argv[index + 1] === "true" || argv[index + 1] === "false") &&
+				!nextPositional(leaves, output, overrides)
+			) {
+				// Accept `--flag true` / `--flag false` once all required positionals are satisfied (e.g. MCP tool hints).
+				value = argv[++index] === "true";
+			} else {
+				value = !negative;
+			}
 			insertValue(overrides, leaf.path, value, false);
 			continue;
 		}

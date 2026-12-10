@@ -2328,4 +2328,26 @@ describe("reverse_workflow native SO and JNI planning and progression", () => {
 			await removeWithRetries(tempDir);
 		}
 	});
+
+	it("accepts target_path alias on create action", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "rw-target-path-"));
+		try {
+			const pePath = path.join(tempDir, "downloader.exe");
+			const pe = Buffer.alloc(256, 0);
+			pe.write("MZ", 0);
+			pe.writeUInt32LE(0x80, 0x3c);
+			pe.write("PE\0\0", 0x80);
+			await fs.writeFile(pePath, pe);
+
+			const tool = new ReverseWorkflowTool(createTestSession(tempDir));
+			const res = await tool.execute("call_create_alias", {
+				action: "create",
+				target_path: pePath,
+			});
+			expect(res.details.workflow?.format).toBe("PE");
+			expect(res.details.workflow?.target).toBe("downloader.exe");
+		} finally {
+			await removeWithRetries(tempDir);
+		}
+	});
 });

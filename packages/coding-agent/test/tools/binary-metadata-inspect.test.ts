@@ -372,4 +372,60 @@ describe("binary_metadata_inspect Rust metadata inspection", () => {
 			await removeWithRetries(tempDir);
 		}
 	});
+
+	it("does not misclassify MSVC PE containing incidental 0xf2ffffff (-14) bytes as Go", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "bin-meta-msvc-"));
+		try {
+			const session = createTestSession(tempDir);
+			const tool = new BinaryMetadataInspectTool(session);
+
+			// Minimal PE32 header + code bytes containing 0xf2ffffff (-14), 0xf0ffffff (-16), 0xfaffffff (-6)
+			const pe = Buffer.alloc(512, 0);
+			pe.write("MZ", 0);
+			pe.writeUInt32LE(0x80, 0x3c);
+			pe.write("PE\0\0", 0x80);
+			pe.writeUInt16LE(0x14c, 0x84); // x86
+			pe.writeUInt16LE(0, 0x86);
+			pe.writeUInt16LE(0xe0, 0x94);
+			pe.writeUInt16LE(0x10b, 0x98); // PE32
+			// Incidental negative rel32 offsets followed by non-zero instruction bytes (not a Go pcHeader)
+			Buffer.from([0xf2, 0xff, 0xff, 0xff, 0x8b, 0x45, 0xfc, 0x50]).copy(pe, 0x1a0);
+			Buffer.from([0xf0, 0xff, 0xff, 0xff, 0x55, 0x89, 0xe5, 0x83]).copy(pe, 0x1b0);
+			await fs.writeFile(path.join(tempDir, "msvc_downloader.exe"), pe);
+
+			const res = await tool.execute("call-msvc", { action: "info", path: "msvc_downloader.exe" });
+			expect(res.details.format).toBe("pe");
+			expect(res.details.language).toBe("unknown");
+			expect(res.details.isGo).toBe(false);
+			expect(res.details.go).toBeUndefined();
+		} finally {
+			await removeWithRetries(tempDir);
+		}
+	});
+
+	it("detects stripped Go binary when valid 8-byte pcHeader is present", async () => {
+		const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "bin-meta-gopclntab-"));
+		try {
+			const session = createTestSession(tempDir);
+			const tool = new BinaryMetadataInspectTool(session);
+
+			const pe = Buffer.alloc(512, 0);
+			pe.write("MZ", 0);
+			pe.writeUInt32LE(0x80, 0x3c);
+			pe.write("PE\0\0", 0x80);
+			pe.writeUInt16LE(0x14c, 0x84);
+			pe.writeUInt16LE(0xe0, 0x94);
+			pe.writeUInt16LE(0x10b, 0x98);
+			// Valid Go 1.20+ pcHeader: magic, pad1=0, pad2=0, minLC=1, ptrSize=4
+			Buffer.from([0xf2, 0xff, 0xff, 0xff, 0x00, 0x00, 0x01, 0x04]).copy(pe, 0x1a0);
+			await fs.writeFile(path.join(tempDir, "stripped_go.exe"), pe);
+
+			const res = await tool.execute("call-go-hdr", { action: "info", path: "stripped_go.exe" });
+			expect(res.details.language).toBe("go");
+			expect(res.details.isGo).toBe(true);
+			expect(res.details.go?.pclntabVersion).toBe("go1.20+");
+		} finally {
+			await removeWithRetries(tempDir);
+		}
+	});
 });

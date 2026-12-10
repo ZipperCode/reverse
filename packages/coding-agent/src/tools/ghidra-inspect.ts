@@ -106,6 +106,8 @@ export interface GhidraInspectDetails {
 	offset?: number;
 	hasMore?: boolean;
 	error?: string;
+	projectDir?: string;
+	projectDirRemapped?: boolean;
 	enrichment?: JniEnrichSummary;
 	cryptoCandidates?: Array<{ address: string; algorithm: string; matchType: string; category?: string }>;
 	cryptoNotice?: string;
@@ -151,8 +153,60 @@ const MAX_FOLD_LINE = 400;
 const ADDRESS_PATTERN = /^(?:0[xX])?[0-9a-fA-F]{1,16}$/;
 const SYMBOL_PATTERN = /^[A-Za-z0-9_.:<>-]{1,256}$/;
 const SAFE_SCRIPT_NAME_PATTERN = /^[A-Za-z0-9_.-]{1,128}$/;
+const SAFE_GHIDRA_BASENAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+const BATCH_UNSAFE_PATH_CHARS = /[\s()&%^!]/;
 const ANSI_PATTERN = /\u001b\[[0-9;]*[A-Za-z]/g;
 
+/** Ghidra's NamingUtilities rejects any project path segment beginning with '.'. */
+function hasDotPathSegment(absPath: string): boolean {
+	const normalized = path.resolve(absPath);
+	const root = path.parse(normalized).root;
+	const rest = normalized.slice(root.length);
+	return rest.split(/[\\/]+/).some(segment => segment.startsWith("."));
+}
+
+/**
+ * Resolves a Ghidra-legal project directory. Paths containing '.'-prefixed segments
+ * (such as `.reverse/analysis/...`) deterministically map into a dot-free temp directory
+ * so callers can reuse the persisted project across calls without hitting Ghidra URL errors.
+ */
+function resolveSafeGhidraProjectDir(requestedAbsDir: string): { effectiveDir: string; remapped: boolean } {
+	const normalized = path.resolve(requestedAbsDir);
+	if (!hasDotPathSegment(normalized)) {
+		return { effectiveDir: normalized, remapped: false };
+	}
+	const key = crypto.createHash("sha256").update(normalized).digest("hex").slice(0, 16);
+	return {
+		effectiveDir: path.join(os.tmpdir(), "reverse-ghidra-projects", key),
+		remapped: true,
+	};
+}
+
+/** Deterministic Ghidra-safe program name (preserves clean basenames, sanitizes spaces/parens). */
+function resolveGhidraProgramName(resolvedPath: string): { programName: string; needsSanitizedCopy: boolean } {
+	const base = path.basename(resolvedPath);
+	if (SAFE_GHIDRA_BASENAME_PATTERN.test(base) && !BATCH_UNSAFE_PATH_CHARS.test(base)) {
+		return { programName: base, needsSanitizedCopy: false };
+	}
+	const ext = path.extname(base).replace(/[^A-Za-z0-9.]/g, "");
+	const stem = path
+		.basename(base, path.extname(base))
+		.replace(/[^A-Za-z0-9._-]+/g, "_")
+		.replace(/^[._-]+|[._-]+$/g, "");
+	const hash = crypto.createHash("sha256").update(resolvedPath).digest("hex").slice(0, 8);
+	return {
+		programName: `${stem || "target"}_${hash}${ext}`,
+		needsSanitizedCopy: true,
+	};
+}
+
+async function linkOrCopyFile(src: string, dest: string): Promise<void> {
+	try {
+		await fs.link(src, dest);
+	} catch {
+		await fs.copyFile(src, dest);
+	}
+}
 interface CappedRead {
 	text: string;
 	bytes: number;
@@ -684,8 +738,13 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 				);
 			}
 
-			const resolvedProjDir = path.resolve(this.session.cwd, params.project_dir);
-			const projectLock = getActiveGhidraProjectLock(resolvedProjDir, this.session.cwd);
+			const requestedProjDir = path.resolve(this.session.cwd, params.project_dir);
+			const { effectiveDir: effectiveProjDir } = resolveSafeGhidraProjectDir(requestedProjDir);
+			const projectLock =
+				getActiveGhidraProjectLock(requestedProjDir, this.session.cwd) ??
+				(effectiveProjDir !== requestedProjDir
+					? getActiveGhidraProjectLock(effectiveProjDir, this.session.cwd)
+					: undefined);
 			if (projectLock) {
 				throw new ToolError(
 					`Ghidra project directory '${params.project_dir}' is currently locked by active native MCP session '${projectLock.sessionId}'. ` +
@@ -797,7 +856,9 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 		const maxBytes = Math.min(Math.max(1024, params.max_bytes ?? DEFAULT_MAX_BYTES), MAX_OUTPUT_BYTES);
 
 		let tempDir: string | undefined;
+		let stagingDir: string | undefined;
 		let scriptsDir: string | undefined;
+		let projectDirRemapped = false;
 		let runResult: GhidraRunResult;
 		const args: string[] = [];
 		const useBundledScript =
@@ -808,35 +869,50 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 				params.action === "findcrypt");
 
 		try {
-			tempDir = isTempProject
-				? await fs.mkdtemp(path.join(os.tmpdir(), "ghidra-headless-"))
-				: path.resolve(this.session.cwd, params.project_dir!);
-
-			if (!isTempProject) {
+			if (isTempProject) {
+				tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "ghidra-headless-"));
+			} else {
+				const resolvedProj = resolveSafeGhidraProjectDir(path.resolve(this.session.cwd, params.project_dir!));
+				tempDir = resolvedProj.effectiveDir;
+				projectDirRemapped = resolvedProj.remapped;
 				await fs.mkdir(tempDir, { recursive: true });
 			}
 
 			const projectRepDir = path.join(tempDir, `${projectName}.rep`);
 			const projectExists = fsSync.existsSync(projectRepDir);
-			const programName = path.basename(resolvedPath);
+			const { programName, needsSanitizedCopy } = resolveGhidraProgramName(resolvedPath);
+			const willImport = params.action === "jni_enrich" ? !projectExists : !(projectExists && !isTempProject);
+
+			let importPath = resolvedPath;
+			if (
+				willImport &&
+				(needsSanitizedCopy || (/\.(?:bat|cmd)$/i.test(ghidraBinary) && BATCH_UNSAFE_PATH_CHARS.test(resolvedPath)))
+			) {
+				// Windows analyzeHeadless.bat breaks on spaces/parentheses in target paths; stage a clean hardlink/copy.
+				stagingDir = await fs.mkdtemp(path.join(os.tmpdir(), "ghidra-stage-"));
+				importPath = path.join(stagingDir, programName);
+				await linkOrCopyFile(resolvedPath, importPath);
+			}
 
 			if (params.action === "jni_enrich") {
 				if (projectExists) {
 					args.push(tempDir, projectName, "-process", programName);
 				} else {
-					args.push(tempDir, projectName, "-import", resolvedPath);
+					args.push(tempDir, projectName, "-import", importPath);
 				}
-			} else {
-				if (projectExists && !isTempProject) {
+			} else if (projectExists && !isTempProject) {
+				if (params.action === "analyze") {
 					args.push(tempDir, projectName, "-process", programName, "-readOnly");
 				} else {
-					args.push(tempDir, projectName, "-import", resolvedPath, "-readOnly");
+					// Reuse already-analyzed persistent project without re-running full auto-analysis.
+					args.push(tempDir, projectName, "-process", programName, "-noanalysis", "-readOnly");
 				}
+			} else if (!isTempProject) {
+				// Explicit project_dir initial import: omit -readOnly so analysis is persisted for reuse.
+				args.push(tempDir, projectName, "-import", importPath);
+			} else {
+				args.push(tempDir, projectName, "-import", importPath, "-readOnly", "-deleteProject");
 			}
-			if (isTempProject) {
-				args.push("-deleteProject");
-			}
-
 			if (params.script) {
 				args.push("-postScript", params.script);
 				if (params.script_args && params.script_args.length > 0) {
@@ -892,6 +968,9 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 				signal,
 			});
 		} finally {
+			if (stagingDir) {
+				await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => {});
+			}
 			if (scriptsDir) {
 				await fs.rm(scriptsDir, { recursive: true, force: true }).catch(() => {});
 			}
@@ -1022,10 +1101,12 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 			}
 		} else {
 			rawText = runResult.stdout.length > 0 ? runResult.stdout : runResult.stderr;
+			if (projectDirRemapped && tempDir) {
+				rawText = `${rawText}${rawText.endsWith("\n") || rawText.length === 0 ? "" : "\n"}[Notice] Ghidra disallows '.'-prefixed project path segments; persisted project in '${tempDir}'.`;
+			}
 			outcomeStatus = runResult.exitCode === 0 ? "ok" : "error";
 			outcomeError = runResult.exitCode !== 0 ? `Process exited with code ${runResult.exitCode}` : undefined;
 		}
-
 		const mode = params.mode ?? "full";
 		let processedText = rawText;
 		if (mode === "fold") {
@@ -1076,6 +1157,8 @@ export class GhidraInspectTool implements AgentTool<typeof ghidraInspectSchema, 
 				offset,
 				hasMore,
 				error: outcomeError,
+				projectDir: !isTempProject ? tempDir : undefined,
+				projectDirRemapped: projectDirRemapped || undefined,
 				enrichment: previewSummary,
 				cryptoCandidates,
 				cryptoNotice:
